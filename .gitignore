@@ -1,0 +1,19 @@
+build/
+.sign/
+zxing.jar
+*.aar
+*.traineddata
+pdf.ttf
+__pycache__/
+
+# Local signing material and generated packages
+*.keystore
+*.jks
+*.p12
+*.dpapi
+*.apk
+*.idsig
+local.properties
+.env
+*.mp4
+*.y

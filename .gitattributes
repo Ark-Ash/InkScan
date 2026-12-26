@@ -1,0 +1,3 @@
+# Exclude private development notes from the public source download.
+PRODUCT.md export-ignore
+docs/superpowers export-ignore
