@@ -1,0 +1,5 @@
+<resources>
+<style name="Ink" parent="android:style/Theme.Material.Light.NoActionBar">
+<item name="android:fontFamily">sans</item><item name="android:colorAccent">#007561</item>
+<item name="android:windowBackground">#F6F8F6</item><item name="android:navigationBarColor">#101C1B</item>
+</style></resources>
