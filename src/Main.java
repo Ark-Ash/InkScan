@@ -54,7 +54,8 @@ public class Main extends UI {
         if(files!=null)for(File f:files){
             String name=f.getName();
             boolean draft=name.startsWith("scan-draft-")&&name.endsWith(".jpg");
-            if((name.endsWith(".pdf")||draft)&&System.currentTimeMillis()-f.lastModified()>86400000L)f.delete();
+            boolean png=name.startsWith("export-")&&name.endsWith(".png");
+            if((name.endsWith(".pdf")||draft||png)&&System.currentTimeMillis()-f.lastModified()>86400000L)f.delete();
         }
         if(state!=null){
             tab=state.getInt("tab",0);query=state.getString("query","");
@@ -358,7 +359,7 @@ public class Main extends UI {
         setting(list,R.drawable.i_file_text,t("关于墨页","About InkScan"),versionLabel(),this::about);
     }
     private String versionLabel(){
-        String version="1.0";
+        String version="1.1";
         try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
         catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
         return t("正式版 ","Release ")+version+"  ·  "+(Offline.available(this)?t("标准版","Standard"):t("精简版","Lite"));
@@ -472,11 +473,20 @@ public class Main extends UI {
         LinearLayout r=null;
         String[] formats=layout();
         for(int i=0;i<formats.length;i++){if(i%4==0)r=row(grid,86);int k=i;tile(r,layoutIcons[i],formats[i],()->route(k<6?10+k:11+k));}
-        gap(grid,12);section(grid,t("AI 识别与转换","AI & conversion"));
+        gap(grid,12);section(grid,t("识别与转换","Recognition & conversion"));
+        boolean offline=Offline.available(this);
+        String info=offline?t("标准版内置中英文印刷体识别。手写转录和复杂版面可选云端 AI。","Standard includes printed OCR. Cloud AI is optional for handwriting and complex layouts."):
+                t("精简版不含文字识别模型。除试卷手动擦除外，以下工具需配置云端 AI。","Lite needs cloud AI for recognition. Manual test cleanup works offline.");
+        TextView note=txt(info,13,sub,false);pad(note,6,6);grid.addView(note,W,H);
         String[] tasks=ai();
-        for(int i=0;i<tasks.length;i++){if(i%4==0)r=row(grid,86);int k=i;tile(r,aiIcons[i],tasks[i],()->route(k));}
-        for(int i=0;i<3;i++)fill(r,new Space(this));
-        TextView note=txt(t("云端功能需配置个人服务，发送前会逐页确认。","Cloud tools require your own provider. Each page needs approval before upload."),13,sub,false);pad(note,6,18);grid.addView(note,W,H);
+        int[] order={0,3,4,5,1,6,7,8};
+        for(int i=0;i<order.length;i++){
+            int k=order[i];
+            if(i%4==0)r=row(grid,86);
+            tile(r,aiIcons[k],tasks[k],()->route(k));
+        }
+        setting(grid,aiIcons[2],tasks[2],offline?t("需翻译应用或云端 AI","Translation app or cloud AI"):t("需云端 AI","Cloud AI required"),()->route(2));
+        setting(grid,R.drawable.i_settings_2,t("云端 AI","Cloud AI"),Cloud.ready(this)?t("已配置 · 上传前确认","Configured · Confirm uploads"):t("未配置 · 需个人密钥","Not configured · Key required"),()->Cloud.settings(this));
     }
     void tile(LinearLayout r,int id,String s,Runnable f){
         LinearLayout t=fill(r,tool(id,s,ink,f));ImageView icon=(ImageView)t.getChildAt(0);icon.setColorFilter(accent);
@@ -484,21 +494,38 @@ public class Main extends UI {
     }
     void route(int k){
         if(current!=null){if(screen==2)show(current,at);act(k);return;}
+        chooseBook(k);
+    }
+    void chooseBook(int k){
         load();ArrayList<Book> books=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
         names.add(t("拍摄新文档","Scan a new document"));names.add(t("导入图片或 PDF","Import photos or a PDF"));
         for(Book b:library)if(!b.yes("trash")){books.add(b);names.add(b.get("name")+"  ·  "+Lang.pages(b.ids.size()));}
         choose(t("选取文档","Choose a document"),names.toArray(new String[0]),i->{
             if(i<2){if(i==0){afterAction=k;capture(null);}else pick(null,k);}
-            else{show(books.get(i-2));act(k);}
+            else toolSource(books.get(i-2),k,0);
         });
+    }
+    private void toolSource(Book book,int k,int index){
+        boolean single=(k>=0&&k<9)||k==13||k==16||k==17||k==18||k==23||k==24||k==25||k==28||k==29||k==32;
+        if(!single||book.ids.size()==1){show(book,index);act(k);return;}
+        ListView pages=new ListView(this);
+        pages.setAdapter(new Rows(book.ids.size()){
+            public View getView(int i,View reuse,ViewGroup parent){
+                LinearLayout row=box(true);pad(row,20,6);
+                ImageView photo=new ImageView(Main.this);photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                row.addView(photo,dp(66),dp(82));thumb(photo,book.page(book.ids.get(i)),240);
+                TextView name=new TextView(Main.this);pad(name,16,0);name.setTextSize(16);
+                name.setText(t("第 ","Page ")+(i+1)+t(" 页",""));row.addView(name);return row;
+            }
+        });
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(t("选择要处理的页面","Choose a page")).setView(pages)
+                .setNegativeButton(t("取消","Cancel"),null).show();
+        pages.setOnItemClickListener((parent,v,i,id)->{dialog.dismiss();show(book,i);act(k);});
     }
     void act(int k){act(k,page());}
     void act(int k,File target){
         if(k<0)return;
-        if((k==0||k==3)&&Offline.available(this))choose(t("选择识别方式","Recognition method"),new String[]{t("本机识别 · ","On device · ")+Lang.ocrLabel(),t("云端 AI · 手写与复杂版面","Cloud AI · Handwriting and complex layouts")},i->{
-            if(i==0)Offline.read(this,target,k);else Cloud.ask(this,target,k);
-        });
-        else if(k<9)Cloud.ask(this,target,k);
+        if(k<9)Offline.choose(this,target,k);
         else if(k>=10&&k<=15)Extras.layout(this,current,k-10);
         else if(k==16)Extras.decode(this,target);
         else if(k==17)flatten(target);
@@ -509,7 +536,29 @@ public class Main extends UI {
         else if(k==29)edit(0,6);
         else if(k==32)edit(0,1);
         else if(k==30)choose(t("批量处理全部页面 · 另存副本","Process all pages and save a copy"),Capture.names(),i->copyPages(0,current.ids.size(),i));
-        else if(k==31)prompt(t("另存页码范围（如 1-3）","Save page range as a copy (e.g. 1-3)"),(at+1)+"-"+(at+1),s->{
+        else if(k==31)choose(t("拆分文档 · 保留原件","Split file · Keep original"),new String[]{
+            t("按页码范围另存","Save a page range"),t("每页单独保存为文档","Create a document per page")},i->{
+                if(i==0)splitRange();else splitEach();
+            });
+        else if(k==23||k==24||k==25)edit(k==25?5:0,k==23?3:k==24?5:0);
+        else toast(t("无法打开此工具","Tool unavailable"));
+    }
+    void splitEach(){
+        Book source=current;
+        new AlertDialog.Builder(this).setTitle(t("每页另存一份？","Save each page separately?"))
+            .setMessage(t("首页将新增 ","New documents in library · ")+source.ids.size()+t(" 份文档。",""))
+            .setNegativeButton(t("取消","Cancel"),null)
+            .setPositiveButton(t("拆分","Split"),(d,w)->work(t("正在拆分","Splitting…"),()->{
+                int i=0;
+                for(File f:source.pages()){
+                    Book dest=Book.fresh(this);
+                    dest.meta.setProperty("name",source.get("name")+String.format(Locale.ROOT," · %03d",++i));
+                    dest.copyPage(f);
+                }
+            },()->{tab=0;query="";home();toast(t("已按页拆分","Pages saved separately"));})).show();
+    }
+    void splitRange(){
+        prompt(t("另存页码范围（如 1-3）","Save page range as a copy (e.g. 1-3)"),(at+1)+"-"+(at+1),s->{
             try{
                 String[] parts=s.split("-",-1);
                 if(parts.length>2)throw new IllegalArgumentException();
@@ -518,7 +567,7 @@ public class Main extends UI {
                 copyPages(from-1,to,0);
             }catch(IllegalArgumentException ex){toast(t("请填写文档内的有效页码","Enter a valid page range"));}
         });
-        else edit(k==25?5:0,k==23?3:k==24?5:0);
+
     }
     void flatten(File page){
         new AlertDialog.Builder(this).setTitle(t("展平当前页","Flatten this page")).setMessage(t("适用于横线清晰且有规律的笔记页。请先裁掉桌面和相邻页面，保留至少 7 条横线。识别成功后另存副本。","For notebooks with clear, evenly spaced lines. Crop out the desk and adjacent pages, keeping at least seven lines. A successful result is saved as a copy."))
@@ -545,7 +594,7 @@ public class Main extends UI {
                     out.meta.setProperty("name",source.get("name")+" · "+Capture.names()[mode]);
                     work(t("正在重新识别纸张与笔迹","Detecting paper and ink…"),()->{
                         File raw=source.original(id);Bitmap b=Imaging.readScan(raw);
-                        try{out.add(b,Book.find(b,source.quad(id)),mode,raw);}finally{b.recycle();}
+                        try{out.addScan(b,Imaging.align(b,new ScanPlan(Book.find(b,source.quad(id)),mode)),raw,-1);}finally{b.recycle();}
                     },()->show(out));
                 }).show();
         });
@@ -556,18 +605,29 @@ public class Main extends UI {
         List<File> pages=current.pages().subList(start,end);
         work(t("正在生成副本","Creating copy…"),()->{
             for(File file:pages){
-                Bitmap b=Imaging.readScan(file);dest.add(b,null,mode,file);b.recycle();
+                if(mode==0){dest.copyPage(file);continue;}
+                Bitmap b=Imaging.readScan(file);
+                try{dest.add(b,null,mode,file);}finally{b.recycle();}
             }
         },()->show(dest));
     }
     void merge(){
         load();ArrayList<Book> others=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
         for(Book b:library)if(!b.yes("trash")&&!b.dir.equals(current.dir)){others.add(b);names.add(b.get("name"));}
-        if(others.isEmpty()){toast(t("请先创建另一份文档","Create another document first"));return;}
+        names.add(t("导入图片或 PDF 到合并副本","Import photos or PDF into a merged copy"));
+        names.add(t("拍摄新页到合并副本","Scan pages into a merged copy"));
+        Book source=current;
         choose(t("选择合并到末尾的文档","Choose a document to append"),names.toArray(new String[0]),k->{
-            Book out=Book.fresh(this);out.meta.setProperty("name",current.get("name")+t(" · 合并"," · Merged"));
-            work(t("正在合并文档","Merging documents…"),()->{for(Book b:new Book[]{current,others.get(k)})for(File f:b.pages()){Bitmap m=Imaging.readScan(f);out.add(m,null,0,f);m.recycle();}},()->show(out));
+            if(k<others.size()){mergeBooks(source,others.get(k));return;}
+            if(k==others.size())pick(null,27);
+            else {afterAction=27;capture(null);}
         });
+    }
+    void mergeBooks(Book source,Book other){
+        Book out=Book.fresh(this);out.meta.setProperty("name",source.get("name")+t(" · 合并"," · Merged"));
+        work(t("正在合并文档","Merging documents…"),()->{
+            for(Book book:new Book[]{source,other})for(File f:book.pages())out.copyPage(f);
+        },()->show(out));
     }
     void capture(Book b){
         pending=b==null?Book.fresh(this):b;
@@ -587,7 +647,10 @@ public class Main extends UI {
                 .putExtra("multi",false).putExtra("replace",index),1);
     }
     void opened(Book b){
-        int k=afterAction;afterAction=-1;pending=null;show(b,current==null&&k<0?0:b.ids.size()-1);if(k>=0)act(k);
+        int k=afterAction;afterAction=-1;pending=null;
+        if(k==27&&current!=null&&!current.dir.equals(b.dir))mergeBooks(current,b);
+        else if(k>=0)toolSource(b,k,0);
+        else show(b,current==null?0:b.ids.size()-1);
     }
     protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
@@ -612,10 +675,10 @@ public class Main extends UI {
                 show(b,b.ids.size()-1);pick(b,action);
             }
             else if(!b.ids.isEmpty()&&res==RESULT_OK)opened(b);
-            else if(res==2){int action=afterAction;afterAction=-1;pending=null;pick(current,action);}
+            else if(res==2){int action=afterAction;afterAction=-1;pending=null;pick(action==27?null:current,action);}
             else {pending=null;afterAction=-1;}return;
         }
-        if(res!=RESULT_OK){if(req==5||req==6||req==7)exportId=null;afterAction=-1;return;}
+        if(res!=RESULT_OK){if(req==2||req==3)pending=null;if(req==5||req==6||req==7)exportId=null;afterAction=-1;return;}
         if(req==4&&current!=null){cache.evictAll();show(current,at);return;}
         if(data==null)return;
         if((req==2||req==3)&&pending!=null){
@@ -624,7 +687,7 @@ public class Main extends UI {
             Book dest=pending;int before=dest.ids.size();int[] errors={0};
             work(t("正在导入文档","Importing document…"),()->{for(Uri u:inputs)try{dest.ingest(this,u,req==3?1:0,crop);}catch(Exception ex){errors[0]++;android.util.Log.e("Ink","import",ex);}},()->{
                 if(errors[0]>0)toast(errors[0]+t(" 个文件未能完整导入，请检查格式和密码"," file(s) could not be fully imported. Check formats and passwords."));
-                if(dest.ids.size()>before)opened(dest);else afterAction=-1;
+                if(dest.ids.size()>before)opened(dest);else{afterAction=-1;pending=null;}
             });
         }else if((req==5||req==6||req==7)&&current!=null&&data.getData()!=null){
             // The reader may scroll while the system file picker is open.
@@ -682,19 +745,25 @@ public class Main extends UI {
         LinearLayout foot=row(root,77);pad(foot,6,0);foot.setBackgroundColor(tile);
         fill(foot,tool(R.drawable.i_plus,t("添加","Add"),ink,()->choose(t("添加页面","Add pages"),new String[]{t("继续拍摄","Scan more"),t("导入图片或 PDF","Import photos or a PDF"),t("合并其他文档","Merge another document")},i->{if(i==0)capture(b);else if(i==1)pick(b);else merge();})));
         fill(foot,tool(R.drawable.i_square_pen,t("编辑","Edit"),ink,()->edit(0,0)));
-        fill(foot,tool(R.drawable.i_scan_text,t("AI 识别","AI tools"),MINT,()->{File selected=page();choose(t("识别第 ","Recognize page ")+(at+1)+t(" 页",""),ai(),k->act(k,selected));}));
+        fill(foot,tool(R.drawable.i_scan_text,t("识别","Recognize"),MINT,()->{File selected=page();choose(t("识别第 ","Recognize page ")+(at+1)+t(" 页",""),ai(),k->act(k,selected));}));
         fill(foot,tool(R.drawable.i_share_2,t("分享","Share"),ink,this::share));
         fill(foot,tool(R.drawable.i_layout_grid,t("工具","Tools"),ink,this::tools));
+    }
+    private String scanDimensions(int index){
+        try{
+            int[] size=Imaging.jpegSize(current.page(current.ids.get(index)));
+            return size[0]+" × "+size[1]+" px";
+        }catch(IOException e){return "";}
     }
     private void exportMenu(int index){
         String[] options={t("保存当前页到相册","Save page to Photos"),t("保存全部页面到相册","Save all pages to Photos"),
                 t("整份文档转 PDF","Entire document to PDF"),t("当前页转 PDF","Current page to PDF"),
-                t("当前页另存为 JPG 文件","Save page as JPG file"),t("当前页转 Word","Current page to Word"),
+                t("高清 JPG · 原尺寸","Full-size JPG"),t("当前页转 Word","Current page to Word"),
                 t("当前页转 Excel","Current page to Excel"),t("生成压缩副本","Create compressed copy")};
         int[] choices=current.ids.size()==1?new int[]{0,2,4,5,6,7}:new int[]{0,1,2,3,4,5,6,7};
         String[] labels=new String[choices.length];
         for(int i=0;i<labels.length;i++)labels[i]=options[choices[i]];
-        choose(t("导出 · 第 ","Export · Page ")+(index+1)+t(" 页",""),labels,i->{
+        choose(t("导出 · 第 ","Export · Page ")+(index+1)+t(" 页","")+"  ·  "+scanDimensions(index),labels,i->{
             switch(choices[i]){
                 case 0:savePhotos(index,false);break;
                 case 1:savePhotos(Gallery.ALL,false);break;
@@ -817,11 +886,17 @@ public class Main extends UI {
         int index=at;
         File f=Gallery.sources(current,index,original).get(0);
         PageZoom v=fill(root,new PageZoom(this));
+        v.boundary=!original;
+        if(!original){
+            TextView dimensions=txt("JPG  ·  "+scanDimensions(index),13,sub,false);
+            dimensions.setGravity(Gravity.CENTER);root.addView(dimensions,W,dp(26));
+        }
         v.setOnLongClickListener(view->{pageMenu(index,original);return true;});
         work(t("加载高清图","Load full image"),()->v.image=Imaging.read(f,Math.max(3400,Imaging.scanLimit())),v::invalidate);
         LinearLayout footer=row(root,60);if(at>0)footer.addView(action(t("上一页","Previous"),ink,()->{at--;zoom(original);}));
         TextView save=fill(footer,action(original?t("保存原图","Save original"):t("保存照片","Save photo"),MINT,()->savePhotos(index,original)));
         pad(save,2,0);save.setMaxLines(1);save.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        if(!original)footer.addView(icon(R.drawable.i_file_output,MINT,t("导出此页","Export this page"),()->exportMenu(index)));
         if(at+1<current.ids.size())footer.addView(action(t("下一页","Next"),ink,()->{at++;zoom(original);}));
     }
     @Override public void onBackPressed(){

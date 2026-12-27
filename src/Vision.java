@@ -13,13 +13,23 @@ public final class Vision {
         // A page edge should continue to its corners. Precompute support along
         // each candidate so checking a new pair of endpoints takes constant time.
         int[] hits, polarity;
-        void measure(int[] a,int n,int size,int along,int across,int minEdge) {
+        void measure(int[] a,int n,int size,int along,int across,int minEdge,int direction) {
             hits=new int[n+1]; polarity=new int[n+1];
             for(int t=0;t<n;t++) {
                 int x=Math.round(at(t));
                 int p=t*along+x*across;
                 hits[t+1]=hits[t]; polarity[t+1]=polarity[t];
                 if(x<1 || x>=size-1) continue;
+                if(direction!=0){
+                    // A bright key or glint has two close edges. Look beyond
+                    // that thin band for a consistently brighter interior.
+                    if(x>=4&&x<size-4){
+                        int k=direction*across;
+                        int inner=a[p+k*3]+a[p+k*4],outer=a[p-k*3]+a[p-k*4];
+                        if(inner-outer>=2*minEdge){hits[t+1]++;polarity[t+1]++;}
+                    }
+                    continue;
+                }
                 int delta=a[p-across]-a[p+across];
                 if(Math.abs(delta)<minEdge && x>=2 && x<size-2) delta=a[p-2*across]-a[p+2*across];
                 if(Math.abs(delta)>=minEdge) {
@@ -40,8 +50,11 @@ public final class Vision {
 
     public static float[] detect(byte[] y,int w,int h) {
         if (w<48 || h<48 || y==null || y.length/w<h) return null;
-        float[] paper=PaperEdges.detect(y,w,h);
-        if(paper!=null)return paper;
+        boolean panel=litPanel(y,w,h);
+        if(!panel){
+            float[] paper=PaperEdges.detect(y,w,h);
+            if(paper!=null)return paper;
+        }
         float scale=Math.min(1f,LIMIT/(float)Math.max(w,h));
         int width=Math.round(w*scale), height=Math.round(h*scale);
         if (Math.min(width,height)<48) return null;
@@ -52,15 +65,33 @@ public final class Vision {
             gray[r*width+c]=((y[p-d*w-d]&255)+(y[p-d*w+d]&255)
                     +(y[p+d*w-d]&255)+(y[p+d*w+d]&255))/4;
         }
-        float[] detected=search(gray,width,height,14);
-        if(detected==null) detected=search(gray,width,height,7);
+        if(panel){
+            float[] lit=search(gray,width,height,9,true);
+            if(lit!=null)return lit;
+            float[] paper=PaperEdges.detect(y,w,h);
+            if(paper!=null)return paper;
+        }
+        float[] detected=search(gray,width,height,14,false);
+        if(detected==null) detected=search(gray,width,height,7,false);
         return detected;
     }
 
-    private static float[] search(int[] gray,int width,int height,int minEdge){
+    // A small bright window on a dark screen can be far above or beside
+    // the image center. Use directed edge votes in that scene only.
+    private static boolean litPanel(byte[] y,int w,int h){
+        int dark=0,bright=0;
+        for(int j=0;j<32;j++)for(int i=0;i<32;i++){
+            int v=y[((j*2+1)*h/64)*w+(i*2+1)*w/64]&255;
+            if(v<110)dark++;
+            if(v>198)bright++;
+        }
+        return dark>510&&bright>25&&bright<260;
+    }
+
+    private static float[] search(int[] gray,int width,int height,int minEdge,boolean panel){
         Line[][] sides=new Line[4][KEEP];
-        findLines(gray,width,height,1,width,sides[0],sides[2],minEdge);
-        findLines(gray,height,width,width,1,sides[3],sides[1],minEdge);
+        findLines(gray,width,height,1,width,sides[0],sides[2],minEdge,panel);
+        findLines(gray,height,width,width,1,sides[3],sides[1],minEdge,panel);
         float[] q=new float[8], best=null;
         float high=0;
         for(Line top:sides[0]) {
@@ -82,7 +113,8 @@ public final class Vision {
                         float a=top.support(q[0],q[2]), b=bottom.support(q[6],q[4]);
                         float c=left.support(q[1],q[7]), d2=right.support(q[3],q[5]);
                         float support=a+b+c+d2;
-                        if(support<(minEdge<10?2.95f:2.68f) || Math.min(Math.min(a,b),Math.min(c,d2))<.32f) continue;
+                        if(support<(panel?2.72f:minEdge<10?2.95f:2.68f)
+                                || Math.min(Math.min(a,b),Math.min(c,d2))<(panel?.46f:.32f)) continue;
                         float score=(top.score+bottom.score+left.score+right.score)*support*support
                                 *(.75f+.5f*Math.min(.6f,area))/(1+.55f*alignment);
                         if(score>high) {
@@ -230,7 +262,31 @@ public final class Vision {
     static float[] detectStill(byte[] y,int w,int h,float[] preview){
         float[] photo=detect(y,w,h);
         if(photo!=null&&!hasBorder(photo,y,w,h))photo=null;
+        if(photo!=null&&preview!=null&&litPanel(y,w,h)){
+            // Two shared corners and a reversed outer edge indicate that a
+            // desk edge was joined to the display during preview.
+            int same=0;
+            for(int i=0;i<8;i+=2)
+                if(Math.hypot(preview[i]-photo[i],preview[i+1]-photo[i+1])<.05)same++;
+            if(same>=2&&brightOutline(photo,y,w,h)&&!brightOutline(preview,y,w,h))preview=null;
+        }
         return refine(y,w,h,chooseStill(preview,photo));
+    }
+
+    private static boolean brightOutline(float[] q,byte[] y,int w,int h){
+        for(int i=0;i<8;i+=2){
+            int j=(i+2)%8,n=0;
+            float dx=(q[j]-q[i])*w,dy=(q[j+1]-q[i+1])*h;
+            double k=Math.max(3,.013*Math.min(w,h))/Math.max(1,Math.hypot(dx,dy));
+            for(int m=1;m<16;m++){
+                double x=q[i]*w+dx*m/16,z=q[i+1]*h+dy*m/16;
+                int a=(int)(x-dy*k),b=(int)(x+dy*k),c=(int)(z+dx*k),d=(int)(z-dx*k);
+                if(a>=0&&a<w&&b>=0&&b<w&&c>=0&&c<h&&d>=0&&d<h
+                        &&(y[c*w+a]&255)>(y[d*w+b]&255)+8)n++;
+            }
+            if(n<8)return false;
+        }
+        return true;
     }
 
     static float[] chooseStill(float[] preview,float[] photo){
@@ -252,7 +308,7 @@ public final class Vision {
 
     // Sweep both axes by swapping strides. Each local peak votes for a family of lines.
     // Cap the vote so long faint boundaries can beat short strokes of dark ink.
-    private static void findLines(int[] a,int n,int size,int along,int across,Line[] low,Line[] high,int minEdge) {
+    private static void findLines(int[] a,int n,int size,int along,int across,Line[] low,Line[] high,int minEdge,boolean panel) {
         // Peaks cannot be adjacent. Store each position and capped vote in one char.
         char[] peaks=new char[n*size/4];
         int[] end=new int[n];
@@ -263,7 +319,8 @@ public final class Vision {
                 int p=t*along+x*across;
                 int grad=Math.abs(a[p+across]-a[p-across]);
                 if(prev>=minEdge-1 && prev>last && prev>=grad) {
-                    peaks[count++]=(char)(((x-1)<<8)|Math.min(minEdge<10?10:42,prev));
+                    int sign=panel&&a[p]<a[p-2*across]?128:0;
+                    peaks[count++]=(char)(((x-1)<<8)|sign|Math.min(panel?32:minEdge<10?10:42,prev));
                 }
                 last=prev;
                 prev=grad;
@@ -272,44 +329,51 @@ public final class Vision {
         }
         int[] votes=new int[size*2+2*n+8];
         int offset=size+n+3;
-        for(int slope=-n/2;slope<=n/2;slope++) {
+        int[] opposite=panel?new int[votes.length]:votes;
+        int maxSlope=panel?n/5:n/2;
+        for(int slope=-maxSlope;slope<=maxSlope;slope++) {
             float m=2f*slope/n;
             Arrays.fill(votes,0);
+            if(panel)Arrays.fill(opposite,0);
             int k=0;
             for(int t=1;t<n-1;t+=2) {
                 int shift=offset+Math.round(m*(n*.5f-t));
                 while(k<end[t]) {
                     int peak=peaks[k++];
-                    votes[(peak>>8)+shift]+=peak&255;
+                    int[] bin=(peak&128)==0?votes:opposite;
+                    bin[(peak>>8)+shift]+=peak&127;
                 }
             }
-            for(int x=1;x<size-1;x++) {
-                if(Math.abs(x-size*.5f)<size*.09f) continue;
-                int i=x+offset;
-                int v=votes[i-1]+votes[i]*2+votes[i+1];
-                if(v<(minEdge<10?3:6)*n || v<votes[i-2]+votes[i-1]*2+votes[i]
-                        || v<=votes[i]+votes[i+1]*2+votes[i+2]) continue;
-                float b=x-m*n*.5f+(votes[i+1]-votes[i-1])/(float)(v-votes[i]);
-                Line[] set=x<size*.5f?low:high;
-                float score=v/(float)n;
-                if(set[KEEP-1]!=null && set[KEEP-1].score>=score) continue;
-                int j=0;
-                while(j<KEEP && set[j]!=null) {
-                    Line l=set[j];
-                    if(Math.abs(l.at(n*.5f)-x)<size*.035f && Math.abs(m-l.m)<.12f) break;
-                    j++;
+            for(int pass=0;pass<(panel?2:1);pass++){
+                int[] bins=pass==0?votes:opposite;
+                for(int x=1;x<size-1;x++) {
+                    if(!panel&&Math.abs(x-size*.5f)<size*.09f) continue;
+                    int i=x+offset;
+                    int v=bins[i-1]+bins[i]*2+bins[i+1];
+                    if(v<(minEdge<10?3:6)*n || v<bins[i-2]+bins[i-1]*2+bins[i]
+                            || v<=bins[i]+bins[i+1]*2+bins[i+2]) continue;
+                    float b=x-m*n*.5f+(bins[i+1]-bins[i-1])/(float)(v-bins[i]);
+                    Line[] set=panel?(pass==0?low:high):(x<size*.5f?low:high);
+                    float score=v/(float)n;
+                    if(set[KEEP-1]!=null && set[KEEP-1].score>=score) continue;
+                    int j=0;
+                    while(j<KEEP && set[j]!=null) {
+                        Line l=set[j];
+                        if(Math.abs(l.at(n*.5f)-x)<size*.035f && Math.abs(m-l.m)<.12f) break;
+                        j++;
+                    }
+                    if(j<KEEP && set[j]!=null && set[j].score>=score) continue;
+                    j=Math.min(j,KEEP-1);
+                    while(j>0 && set[j-1].score<score) {
+                        set[j]=set[j-1];
+                        j--;
+                    }
+                    set[j]=new Line(m,b,score);
                 }
-                if(j<KEEP && set[j]!=null && set[j].score>=score) continue;
-                j=Math.min(j,KEEP-1);
-                while(j>0 && set[j-1].score<score) {
-                    set[j]=set[j-1];
-                    j--;
-                }
-                set[j]=new Line(m,b,score);
             }
         }
-        for(Line l:low) if(l!=null) l.measure(a,n,size,along,across,minEdge);
-        for(Line l:high) if(l!=null) l.measure(a,n,size,along,across,minEdge);
+        for(Line l:low) if(l!=null) l.measure(a,n,size,along,across,minEdge,panel?1:0);
+        for(Line l:high) if(l!=null) l.measure(a,n,size,along,across,minEdge,panel?-1:0);
     }
 
     public static boolean sharp(byte[] y,int w,int h) {

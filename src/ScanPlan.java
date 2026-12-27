@@ -5,23 +5,30 @@ import java.util.Arrays;
 /** Frame lives on the original photo. Trim lives on the perspective-corrected page. */
 final class ScanPlan {
     final float[] detected,frame,trim;
-    final int mode;
+    final int mode,angle; // manual trim in tenths of a degree
+    final boolean smart;
+    final PageFit fit;
 
     static float[] full(){return new float[]{0,0,1,0,1,1,0,1};}
     ScanPlan(float[] detected,int mode){
-        this(valid(detected)?detected:full(),valid(detected)?detected:full(),full(),mode);
+        this(valid(detected)?detected:full(),valid(detected)?detected:full(),full(),mode,PageFit.NONE,0,true);
     }
-    private ScanPlan(float[] detected,float[] frame,float[] trim,int mode){
+    private ScanPlan(float[] detected,float[] frame,float[] trim,int mode,PageFit fit,int angle,boolean smart){
+        this.fit=fit;this.angle=angle;this.smart=smart;
         this.detected=detected.clone();this.frame=frame.clone();this.trim=trim.clone();this.mode=mode;
     }
-    ScanPlan withMode(int next){return new ScanPlan(detected,frame,trim,next);}
-    ScanPlan withFrame(float[] q){return valid(q)?new ScanPlan(detected,q,trim,mode):this;}
+    ScanPlan withFit(PageFit f){return new ScanPlan(detected,frame,trim,mode,f,angle,smart);}
+    ScanPlan withSmart(boolean s){return new ScanPlan(detected,frame,trim,mode,fit,angle,s);}
+    ScanPlan withAngle(int a){return new ScanPlan(detected,frame,trim,mode,fit,Math.max(-60,Math.min(60,a)),smart);}
+    PageFit.Map mapping(int w,int h){return fit.map(w,h,angle,smart,trim);}
+    ScanPlan withMode(int next){return new ScanPlan(detected,frame,trim,next,fit,angle,smart);}
+    ScanPlan withFrame(float[] q){return valid(q)?new ScanPlan(detected,q,trim,mode,PageFit.NONE,angle,smart):this;}
     ScanPlan withTrim(float[] q){
         if(!valid(q)||q[0]!=q[6]||q[1]!=q[3]||q[2]!=q[4]||q[5]!=q[7]||q[0]>=q[2]||q[1]>=q[5])return this;
-        return new ScanPlan(detected,frame,q,mode);
+        return new ScanPlan(detected,frame,q,mode,fit,angle,smart);
     }
     boolean sameAs(ScanPlan other){
-        return other!=null&&mode==other.mode&&Arrays.equals(frame,other.frame)&&Arrays.equals(trim,other.trim);
+        return other!=null&&angle==other.angle&&smart==other.smart&&mode==other.mode&&Arrays.equals(frame,other.frame)&&Arrays.equals(trim,other.trim);
     }
 
     static boolean valid(float[] q){
@@ -65,7 +72,8 @@ final class ScanPlan {
 
     // Map the trim back through the page homography so both preview and export
     // sample the original only once, including for a strongly tilted sheet.
-    float[] output(){
+    float[] output(){return output(trim);}
+    float[] output(float[] trim){
         if(Arrays.equals(trim,full()))return frame.clone();
         float[] q=frame,result=new float[8];
         double x=q[2]-q[4],y=q[3]-q[5],u=q[6]-q[4],v=q[7]-q[5];

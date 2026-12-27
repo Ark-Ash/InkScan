@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.media.ExifInterface;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,14 @@ final class Imaging {
         if(heapBytes>=256L*1024*1024)return 3600;
         return 3200;
     }
+    // Keep filter previews above display resolution on larger heaps. The
+    // full-size export still starts from the camera original.
+    static int previewLimit(long heapBytes){
+        if(heapBytes>=384L*1024*1024)return 2688;
+        if(heapBytes>=256L*1024*1024)return 2400;
+        return 1920;
+    }
+    static int previewLimit(){return previewLimit(Runtime.getRuntime().maxMemory());}
     static int scanLimit(){return detailLimit(Runtime.getRuntime().maxMemory());}
     static Bitmap readScan(File source)throws IOException{return read(source,scanLimit());}
 
@@ -30,12 +39,7 @@ final class Imaging {
         }
     }
 
-    static Bitmap read(File f, int maxSide) throws IOException {
-        if (maxSide <= 0) throw new IllegalArgumentException("maxSide");
-        BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inJustDecodeBounds = true;
-        decode(f,opts);
-        if (opts.outWidth <= 0 || opts.outHeight <= 0) throw new IOException(t("图片格式无法读取","Unsupported image format"));
+    private static int prepare(File f,BitmapFactory.Options opts,int maxSide){
         int side = Math.max(opts.outWidth, opts.outHeight);
         opts.inJustDecodeBounds = false;
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
@@ -51,6 +55,30 @@ final class Imaging {
         } catch (IOException ignored) {
             // BitmapFactory can read some formats without EXIF support.
         }
+        return tag;
+    }
+
+    // Use the same sample size, EXIF orientation and heap cap as readScan.
+    static int[] scanSize(File f){
+        BitmapFactory.Options opts=new BitmapFactory.Options();
+        opts.inJustDecodeBounds=true;
+        BitmapFactory.decodeFile(f.getAbsolutePath(),opts);
+        if(opts.outWidth<=0||opts.outHeight<=0)return null;
+        int tag=prepare(f,opts,scanLimit());
+        int w=(opts.outWidth+opts.inSampleSize-1)/opts.inSampleSize;
+        int h=(opts.outHeight+opts.inSampleSize-1)/opts.inSampleSize;
+        float scale=Math.min(1f,scanLimit()/(float)Math.max(w,h));
+        w=Math.max(1,Math.round(w*scale));h=Math.max(1,Math.round(h*scale));
+        return tag>=5&&tag<=8?new int[]{h,w}:new int[]{w,h};
+    }
+
+    static Bitmap read(File f, int maxSide) throws IOException {
+        if (maxSide <= 0) throw new IllegalArgumentException("maxSide");
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        decode(f,opts);
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) throw new IOException(t("图片格式无法读取","Unsupported image format"));
+        int tag=prepare(f,opts,maxSide);
         Bitmap raw;
         try{raw=decode(f,opts);}
         catch(OutOfMemoryError first){opts.inSampleSize*=2;raw=decode(f,opts);}
@@ -102,57 +130,91 @@ final class Imaging {
         return render(source,quad,rotate,mode,brightness,contrast,null);
     }
 
+    // Estimate residual tilt once per frame edit. Neither thumbnails nor
+    // exports run an independent detector that could change the final crop.
+    static ScanPlan align(Bitmap source,ScanPlan plan){
+        int sw=source.getWidth(),sh=source.getHeight();
+        float[] src=pixels(plan.frame,sw,sh);
+        int[] size=sheetSize(src,sw,sh);
+        float scale=Math.min(1f,1080f/Math.max(size[0],size[1]));
+        int w=Math.max(1,Math.round(size[0]*scale)),h=Math.max(1,Math.round(size[1]*scale));
+        if(Math.min(w,h)<160)return plan;
+        Matrix matrix=new Matrix();
+        if(!matrix.setPolyToPoly(src,0,new float[]{0,0,w,0,w,h,0,h},0,4))return plan;
+        Bitmap sample=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        int[] rgb=new int[w*h];
+        try{
+            new Canvas(sample).drawBitmap(source,matrix,new Paint(Paint.FILTER_BITMAP_FLAG));
+            sample.getPixels(rgb,0,w,0,0,w,h);
+        }finally{sample.recycle();}
+        return plan.withFit(PageFit.analyze(rgb,w,h));
+    }
+
     static Bitmap renderScan(Bitmap source,ScanPlan plan){
         return render(source,plan.frame,0,plan.mode,0,0,plan);
     }
 
+    private static float[] pixels(float[] q,int width,int height){
+        float[] src=q==null?ScanPlan.full():q.clone();
+        if(src.length!=8)throw new IllegalArgumentException("frame");
+        for(int i=0;i<8;i+=2){src[i]*=width;src[i+1]*=height;}
+        return src;
+    }
+
+    private static int[] sheetSize(float[] src,int width,int height){
+        int w=Math.max(1,Math.round(Math.max(distance(src,0,2),distance(src,6,4))));
+        int h=Math.max(1,Math.round(Math.max(distance(src,0,6),distance(src,2,4))));
+        double ratio=sheetRatio(src,width,height,(double)w/h),area=(double)w*h;
+        return new int[]{Math.max(1,(int)Math.round(Math.sqrt(area*ratio))),
+            Math.max(1,(int)Math.round(Math.sqrt(area/ratio)))};
+    }
+
+    static PageFit.Map mapping(ScanPlan plan,int width,int height){
+        int[] size=sheetSize(pixels(plan.frame,width,height),width,height);
+        return plan.mapping(size[0],size[1]);
+    }
+
     private static Bitmap render(Bitmap source,float[] quad,int rotate,int mode,int brightness,int contrast,ScanPlan plan){
-        float[] src = quad == null ? new float[]{0,0,1,0,1,1,0,1} : quad.clone();
-        if (src.length != 8 || rotate % 90 != 0) throw new IllegalArgumentException(t("裁剪或旋转参数无效","Invalid crop or rotation"));
-        for (int i = 0; i < 8; i += 2) {
-            src[i] *= source.getWidth();
-            src[i+1] *= source.getHeight();
-        }
-        int w = Math.max(1, Math.round(Math.max(distance(src,0,2), distance(src,6,4))));
-        int h = Math.max(1, Math.round(Math.max(distance(src,0,6), distance(src,2,4))));
-        if(quad!=null){
-            double ratio=sheetRatio(src,source.getWidth(),source.getHeight(),(double)w/h);
-            // Preserve the sampled area, trading excess width for vertical detail.
-            double area=(double)w*h;
-            w=Math.max(1,(int)Math.round(Math.sqrt(area*ratio)));
-            h=Math.max(1,(int)Math.round(Math.sqrt(area/ratio)));
-        }
+        if(rotate%90!=0)throw new IllegalArgumentException(t("裁剪或旋转参数无效","Invalid crop or rotation"));
+        int sw=source.getWidth(),sh=source.getHeight();
+        float[] src=pixels(quad,sw,sh);
+        int[] size=sheetSize(src,sw,sh);
+        int w=size[0],h=size[1];
+        float[] dst,outline=null;
         if(plan!=null){
-            // Keep the rectified page scale even when trimming a very small region.
-            w=Math.max(1,Math.round(w*(plan.trim[2]-plan.trim[0])));
-            h=Math.max(1,Math.round(h*(plan.trim[5]-plan.trim[1])));
-            src=plan.output();
-            for(int i=0;i<8;i+=2){src[i]*=source.getWidth();src[i+1]*=source.getHeight();}
+            PageFit.Map fit=plan.mapping(w,h);
+            w=fit.width;h=fit.height;dst=fit.dst;outline=fit.outline;
+        }else{
+            int turns=(rotate/90%4+4)%4;
+            if(turns%2!=0){int temp=w;w=h;h=temp;}
+            float[] corners={0,0,w,0,w,h,0,h};dst=new float[8];
+            for(int i=0;i<8;i++)dst[i]=corners[(i+turns*2)%8];
         }
-        int turns = (rotate/90 % 4 + 4) % 4;
-        if (turns % 2 != 0) {
-            int temp = w; w = h; h = temp;
-        }
-        float[] corners = {0,0,w,0,w,h,0,h}, dst = new float[8];
-        for (int i = 0; i < 8; i++) dst[i] = corners[(i + turns*2) % 8];
         Matrix transform = new Matrix();
         if (!transform.setPolyToPoly(src, 0, dst, 0, 4))
             throw new IllegalArgumentException(t("请重新调整裁剪边界","Adjust the crop boundaries"));
         Bitmap page = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(page);
         canvas.drawColor(0xffffffff);
+        if(outline!=null){
+            Path paper=new Path();paper.moveTo(outline[0],outline[1]);
+            for(int i=2;i<outline.length;i+=2)paper.lineTo(outline[i],outline[i+1]);
+            paper.close();canvas.clipPath(paper);
+        }
+        // Source perspective, tilt correction and final crop share a single
+        // resampling step. Enhancement operates only on the rectified output.
         canvas.drawBitmap(source, transform, new Paint(Paint.FILTER_BITMAP_FLAG));
         if (mode != 0 || brightness != 0 || contrast != 0) {
             int[] data = new int[w*h];
             page.getPixels(data, 0, w, 0, 0, w, h);
-            Pixels.apply(data, w, h, mode, brightness, contrast);
+            Pixels.apply(data,w,h,mode,brightness,contrast,plan==null||plan.smart);
             page.setPixels(data, 0, w, 0, 0, w, h);
         }
         return page;
     }
 
     // Read the SOF header only. Exported pages are upright, RGB JPEGs.
-    private static int[] jpegSize(File page) throws IOException {
+    static int[] jpegSize(File page) throws IOException {
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(page)))) {
             if (in.readUnsignedShort() != 0xffd8) throw new IOException(t("页面不是 JPEG","Page is not a JPEG"));
             while (in.readUnsignedByte() == 0xff) {

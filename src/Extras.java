@@ -17,6 +17,7 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
@@ -105,39 +106,74 @@ final class Extras {
 
     static void layout(Main a, Book b, int mode) {
         if (b == null || b.ids.isEmpty()) { a.toast(t("请先选择文档","Choose a document first")); return; }
-        if (mode == 0 && b.ids.size() < 2) { a.toast(t("请将证件正反面扫描为同一文档的前两页","Scan both sides of the ID as the first two pages of one document")); return; }
-        if (mode == 2 && b.ids.size() < 2) { a.toast(t("请选择包含至少两页的文档","Choose a document with at least two pages")); return; }
-        if (mode == 5) {
-            if (b.ids.size() < 2 || b.ids.size() > 8) { a.toast(t("请选取含 2 至 8 页的连续扫描文档","Choose 2 to 8 consecutive scans")); return; }
+        if((mode==0||mode==2||mode==5)&&b.ids.size()==1){
+            a.load();
+            List<Book> others=new ArrayList<>();
+            List<String> items=new ArrayList<>();
+            items.add(t("向本文档补拍一页","Scan another page into this document"));
+            items.add(t("向本文档导入图片或 PDF","Import into this document"));
+            for(Book other:a.library)if(!other.yes("trash")&&!other.dir.equals(b.dir)){
+                others.add(other);items.add(other.get("name")+" · "+Lang.pages(other.ids.size()));
+            }
+            a.choose(t("还需一页 · 补充或选另一份文档","Add a page or use another document"),items.toArray(new String[0]),i->{
+                if(i==0){a.afterAction=10+mode;a.capture(b);}
+                else if(i==1)a.pick(b,10+mode);
+                else{
+                    List<File> files=b.pages();files.addAll(others.get(i-2).pages());
+                    layout(a,files,mode);
+                }
+            });
+            return;
+        }
+        List<File> files=mode==3?Collections.singletonList(a.page()):b.pages();
+        layout(a,files,mode);
+    }
+
+    private static void layout(Main a,List<File> files,int mode){
+        if((mode==0&&files.size()>2)||(mode==5&&files.size()>8)){
+            String[] pages=new String[files.size()];
+            boolean[] picked=new boolean[pages.length];
+            for(int i=0;i<pages.length;i++)pages[i]=t("第 ","Page ")+(i+1)+t(" 页","");
+            String title=mode==0?t("勾选正反两页 · 按原顺序","Choose two sides in order"):t("按顺序勾选 2 至 8 页","Select 2 to 8 pages in order");
+            AlertDialog dlg=new AlertDialog.Builder(a).setTitle(title)
+                    .setMultiChoiceItems(pages,picked,(d,i,value)->picked[i]=value)
+                    .setNegativeButton(t("取消","Cancel"),null).setPositiveButton(t("下一步","Next"),null).show();
+            dlg.getButton(-1).setOnClickListener(v->{
+                List<File> selected=new ArrayList<>();
+                for(int i=0;i<picked.length;i++)if(picked[i])selected.add(files.get(i));
+                if(selected.size()<2||selected.size()>(mode==0?2:8)){a.toast(title);return;}
+                dlg.dismiss();layout(a,selected,mode);
+            });
+            return;
+        }
+        if(mode==5){
             new AlertDialog.Builder(a).setTitle(names()[mode])
                     .setMessage(t("请从上到下排列同一份资料的扫描图。保持拍摄距离和角度一致，相邻两张保留约三分之一相同的文字。\n\n自动对齐并融合重叠区域，结果另存为新文档。没有重叠内容时请使用「拼接长图」。","Arrange scans from top to bottom. Use the same angle and distance and overlap about one third of each page.\n\nMatching areas will be aligned and blended into a new document. Use Stack pages for images without overlap."))
-                    .setNegativeButton(t("取消","Cancel"), null).setPositiveButton(t("开始拼接","Stitch pages"), (d,w) -> create(a,b,mode,0)).show();
+                    .setNegativeButton(t("取消","Cancel"), null).setPositiveButton(t("开始拼接","Stitch pages"), (d,w) -> create(a,files,mode,0)).show();
         } else if (mode == 3) {
-            a.choose(t("居中裁剪首页 · 约 300 dpi","Center crop of first page · about 300 dpi"), new String[]{t("一寸　25 × 35 mm","25 × 35 mm"), t("二寸　35 × 49 mm","35 × 49 mm"),
+            a.choose(t("选择尺寸 · 约 300 dpi","Choose size · About 300 dpi"), new String[]{t("一寸　25 × 35 mm","25 × 35 mm"), t("二寸　35 × 49 mm","35 × 49 mm"),
                     t("小二寸　33 × 48 mm","33 × 48 mm"), t("护照照片　35 × 45 mm","Passport photo · 35 × 45 mm")},
-                    option -> create(a, b, mode, option));
+                    option -> portrait(a,files.get(0),option));
         } else if (mode == 4) {
             a.choose(t("生成压缩副本，再导出 PDF","Create a smaller copy before exporting to PDF"), new String[]{t("高清　目标长边 1920 像素","High quality · 1920 px long edge"), t("均衡　目标长边 1440 像素","Balanced · 1440 px long edge"),
-                    t("小文件　目标长边 960 像素","Small file · 960 px long edge")}, option -> create(a, b, mode, option));
+                    t("小文件　目标长边 960 像素","Small file · 960 px long edge")}, option -> create(a, files, mode, option));
         } else if (mode >= 0 && mode <= 2) {
-            String[] messages = {t("将前两页作为证件正反面，按原比例上下排在 A4 纸上。请先裁掉多余背景并将证件横放。","Place the first two pages on one A4 sheet as the front and back of an ID, preserving proportions. Crop excess background and orient the ID horizontally first."),
+            String[] messages = {t("将所选两页作为证件正反面，按原比例上下排在 A4 纸上。请先裁掉多余背景并将证件横放。","Place the two selected pages on one A4 sheet as the front and back of an ID, preserving proportions. Crop excess background and orient the ID horizontally first."),
                     t("把每一页沿中线垂直拆成两页，先左后右。","Split each page down the center, left side first."),
                     t("按文档顺序将所有页面等宽拼接，页数较多时会自动降低分辨率。","Stack all pages in order at the same width. Resolution decreases for longer documents.")};
             new AlertDialog.Builder(a).setTitle(names()[mode]).setMessage(messages[mode] + t("\n\n结果另存为新文档。","\n\nSaved as a new document."))
-                    .setNegativeButton(t("取消","Cancel"), null).setPositiveButton(t("生成","Create"), (d,w) -> create(a,b,mode,0)).show();
+                    .setNegativeButton(t("取消","Cancel"), null).setPositiveButton(t("生成","Create"), (d,w) -> create(a,files,mode,0)).show();
         }
     }
 
-    private static void create(Main a, Book b, int mode, int option) {
-        List<File> files = b.pages();
+    private static void create(Main a, List<File> files, int mode, int option) {
         Book book = Book.fresh(a);
-        book.meta.setProperty("name", names()[mode] + " · " + b.get("name"));
+        book.meta.setProperty("name", names()[mode] + " · " + a.current.get("name"));
         a.work(t("正在生成","Creating ") + names()[mode] + "…", () -> {
             switch (mode) {
                 case 0: cards(book, files); break;
                 case 1: for (File file : files) split(book, file); break;
                 case 2: join(book, files); break;
-                case 3: portrait(book, files.get(0), option); break;
                 case 5: stitch(book, files); break;
                 case 4:
                     int[] sides = {1920, 1440, 960};
@@ -259,16 +295,63 @@ final class Extras {
         return new int[]{x, y, x+width, y+height};
     }
 
-    private static void portrait(Book book, File file, int option) throws IOException {
-        int[] widths = {295, 413, 390, 413}, heights = {413, 579, 567, 531};
-        int w = widths[option], h = heights[option];
-        Bitmap page = Imaging.read(file, 2000);
-        int[] c = crop(page.getWidth(), page.getHeight(), w, h);
-        Bitmap output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        new Canvas(output).drawBitmap(page, new Rect(c[0], c[1], c[2], c[3]), new Rect(0, 0, w, h),
-                new Paint(Paint.FILTER_BITMAP_FLAG));
-        page.recycle();
-        add(book, output);
+    private static void portrait(Main a, File file, int option) {
+        int[] widths={295,413,390,413}, heights={413,579,567,531};
+        int w=widths[option],h=heights[option];
+        Bitmap[] page=new Bitmap[1];
+        a.work(t("正在读取照片","Loading photo"),()->page[0]=Imaging.read(file,2000),()->{
+            Bitmap image=page[0];
+            class Frame extends android.view.View {
+                float cx=.5f,cy=.5f,zoom=1,x,y;
+                final int[] base=crop(image.getWidth(),image.getHeight(),w,h);
+                final Paint filter=new Paint(Paint.FILTER_BITMAP_FLAG);
+                Frame(){super(a);setContentDescription(t("拖动照片调整位置","Drag to position the photo"));}
+                Rect source(){
+                    int sw=Math.max(1,Math.round((base[2]-base[0])/zoom));
+                    int sh=Math.max(1,Math.round((base[3]-base[1])/zoom));
+                    int l=Math.max(0,Math.min(image.getWidth()-sw,Math.round(cx*image.getWidth()-sw/2f)));
+                    int top=Math.max(0,Math.min(image.getHeight()-sh,Math.round(cy*image.getHeight()-sh/2f)));
+                    return new Rect(l,top,l+sw,top+sh);
+                }
+                RectF target(){
+                    float scale=Math.min(getWidth()/(float)w,getHeight()/(float)h);
+                    float left=(getWidth()-w*scale)/2,top=(getHeight()-h*scale)/2;
+                    return new RectF(left,top,left+w*scale,top+h*scale);
+                }
+                protected void onDraw(Canvas c){
+                    c.drawColor(0xff101a1a);c.drawBitmap(image,source(),target(),filter);
+                }
+                public boolean onTouchEvent(android.view.MotionEvent e){
+                    if(e.getActionMasked()==android.view.MotionEvent.ACTION_MOVE){
+                        Rect r=source();RectF box=target();
+                        cx=(r.exactCenterX()+(x-e.getX())*r.width()/box.width())/image.getWidth();
+                        cy=(r.exactCenterY()+(y-e.getY())*r.height()/box.height())/image.getHeight();
+                        invalidate();
+                    }
+                    x=e.getX();y=e.getY();return true;
+                }
+            }
+            Frame frame=new Frame();android.widget.LinearLayout body=a.box(false);
+            body.addView(frame,-1,Math.min(a.dp(320),a.getResources().getDisplayMetrics().heightPixels/3));
+            TextView hint=new TextView(a);hint.setText(t("拖动照片定位，下方滑杆缩放","Drag to position. Slide to zoom."));a.pad(hint,10,8);body.addView(hint);
+            android.widget.SeekBar slider=new android.widget.SeekBar(a);slider.setMax(200);
+            slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
+                public void onProgressChanged(android.widget.SeekBar v,int n,boolean user){frame.zoom=1+n/100f;frame.invalidate();}
+                public void onStartTrackingTouch(android.widget.SeekBar v){}
+                public void onStopTrackingTouch(android.widget.SeekBar v){}
+            });
+            body.addView(slider,-1,a.dp(48));
+            new AlertDialog.Builder(a).setTitle(names()[3]+" · "+w+" × "+h+" px").setView(body)
+                    .setNegativeButton(t("取消","Cancel"),null).setPositiveButton(t("生成","Create"),(d,i)->{
+                        Rect src=frame.source();Book out=Book.fresh(a);
+                        out.meta.setProperty("name",names()[3]+" · "+a.current.get("name"));
+                        a.work(t("正在生成证件照","Creating photo"),()->{
+                            Bitmap result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                            new Canvas(result).drawBitmap(image,src,new Rect(0,0,w,h),new Paint(Paint.FILTER_BITMAP_FLAG));
+                            add(out,result);
+                        },()->a.show(out));
+                    }).show();
+        });
     }
 
     private static void compress(Book book, File file, int limit, int option) throws IOException {

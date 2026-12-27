@@ -386,6 +386,10 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         else leave();
     }
     public void onRequestPermissionsResult(int q,String[] p,int[] r){if(r.length>0&&r[0]==0)start();else hint.setText(t("未获相机权限，可从相册导入","Camera access denied. You can import photos."));}
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==ScanReview.PNG)review.finishPng(result==RESULT_OK&&data!=null?data.getData():null);
+    }
     protected void onResume(){super.onResume();active=true;start();}
     protected void onPause(){active=false;stop();super.onPause();}
     protected void onDestroy(){visionThread.shutdownNow();super.onDestroy();}
@@ -505,7 +509,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         }finally{small.recycle();}
     }
     private Bitmap readPhoto(File file,int rotation,boolean draft)throws IOException{
-        Bitmap photo=draft?Imaging.read(file,1920):Imaging.readScan(file);
+        Bitmap photo=draft?Imaging.read(file,Imaging.previewLimit()):Imaging.readScan(file);
         if(rotation%180==0||photo.getWidth()<=photo.getHeight())return photo;
         // A driver may ignore JPEG rotation. Normalize its original at full
         // resolution, never write a preview-sized bitmap to the source file.
@@ -513,7 +517,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         Bitmap upright=Imaging.render(photo,null,rotation,0,0,0);photo.recycle();
         Book.jpeg(upright,file);
         if(!draft)return upright;
-        upright.recycle();return Imaging.read(file,1920);
+        upright.recycle();return Imaging.read(file,Imaging.previewLimit());
     }
     void snap(){snap(false);}
     private void snap(boolean automatic){
@@ -551,7 +555,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
                     try(FileOutputStream o=new FileOutputStream(raw)){o.write(bytes);}
                     if(draft)quickPreview(raw,rotation,q,effect);
                     photo=readPhoto(raw,rotation,draft);
-                    ScanPlan plan=new ScanPlan(Book.find(photo,q),effect);
+                    ScanPlan plan=Imaging.align(photo,new ScanPlan(Book.find(photo,q),effect));
                     if(draft){
                         Bitmap scan=Imaging.renderScan(photo,plan);
                         File source=raw;

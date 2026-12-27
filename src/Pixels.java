@@ -13,7 +13,18 @@ final class Pixels {
     }
 
     static void apply(int[] p, int w, int h, int mode, int brightness, int contrast) {
+        apply(p,w,h,mode,brightness,contrast,true);
+    }
+
+    static void apply(int[] p,int w,int h,int mode,int brightness,int contrast,boolean cleanEdge){
         if (mode == 0 && brightness == 0 && contrast == 0) return;
+        // White balance only paper. A bright window on a dark monitor would
+        // otherwise turn the panel and the bezel into blocks of colored noise.
+        boolean notes = mode == 1 || mode == 2 || mode == 3 || mode == 7 || mode == 8;
+        int scene = mode==1 || mode==4 || mode==6 ? scene(p,w,h) : 0;
+        if(mode==1 && scene<0){mode=6;notes=false;}
+        if (notes || mode == 5 || scene>0)
+            whiten(p,w,h);
         if(mode==6){
             int[] prev=new int[w],row=new int[w];
             for(int y=0;y<h-1;y++){
@@ -28,11 +39,13 @@ final class Pixels {
                 int[] temp=prev;prev=row;row=temp;
             }
         }
-        boolean notes = mode == 1 || mode == 3 || mode == 7 || mode == 8;
-        if (notes || mode == 2 || mode == 5) whiten(p, w, h, notes,mode==1);
         if (mode == 3) removeRules(p, w, h);
         if (notes) {
-            if(mode==1)detailNotes(p,w,h);
+            if(mode==1||mode==2){
+                detailNotes(p,w,h,mode==2);
+                if(cleanEdge)cleanMargins(p,w,h);
+                if(mode==1)finishNotes(p,w,h);
+            }
             else enhanceInk(p, w, h, mode);
             if (brightness == 0 && contrast == 0) return;
         }
@@ -43,10 +56,7 @@ final class Pixels {
 
         for (int i = 0; i < p.length; i++) {
             int c = p[i], r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
-            if (mode == 2) {
-                int y = light(c);
-                r = g = b = clip(3 * y - 352);
-            } else if (mode == 4) {
+            if (mode == 4) {
                 int y = light(c);
                 r = clip(r + (r-y)/3 + (r-128)/8);
                 g = clip(g + (g-y)/3 + (g-128)/8);
@@ -54,16 +64,43 @@ final class Pixels {
             } else if (mode == 5) {
                 int span = Math.max(r, Math.max(g,b)) - Math.min(r, Math.min(g,b));
                 if (span > 32) r = g = b = 255;
+                else {
+                    int y=clip((light(c)*344+128)/256-78);
+                    r=g=b=y;
+                }
             }
             p[i] = 0xff000000 | levels[r] << 16 | levels[g] << 8 | levels[b];
         }
     }
 
+    // -1: bright content surrounded by a dark panel. +1: light, mostly
+    // neutral stock with a substantial illumination gradient. Keep ordinary
+    // photos and small selections on the original color/sharpen path.
+    static boolean display(int[] p,int w,int h){return scene(p,w,h)<0;}
+    private static int scene(int[] p,int w,int h){
+        if(Math.min(w,h)<64)return 0;
+        int dark=0,light=0,mid=0,neutral=0,shade=0,rim=0,outer=0,center=0;
+        for(int j=0;j<40;j++)for(int i=0;i<40;i++){
+            int c=p[((2*j+1)*h/80)*w+(2*i+1)*w/80];
+            int r=c>>16&255,g=c>>8&255,b=c&255,v=light(c);
+            if(v<123)dark++;
+            if(v>=208)light++;
+            if(v>=140&&v<205)mid++;
+            if(i<6||i>=34||j<6||j>=34){outer++;if(v<136)rim++;}
+            else if(v>=208)center++;
+            if(Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))<28){
+                neutral++;
+                if(v>50&&v<157)shade++;
+            }
+        }
+        if(rim*2>outer&&dark>380&&center>80&&mid<600)return -1;
+        return neutral>1300&&light>110&&dark<540&&shade>75 ? 1 : 0;
+    }
+
     // Estimate each paper channel from bright samples in overlapping tiles.
     // Interpolate between samples to avoid seams under uneven lighting.
-    private static void whiten(int[] p, int w, int h, boolean notes,boolean fine) {
-        int step = fine ? Math.max(6,Math.min(w,h)/90) : notes ? Math.max(9,Math.min(w,h)/48) : Math.max(16, Math.min(w,h)/24);
-        int scale = notes ? 255 : 344, offset = notes ? 0 : 78;
+    private static void whiten(int[] p, int w, int h) {
+        int step = Math.max(6,Math.min(w,h)/90);
         int cols = (w-1)/step + 2, rows = (h-1)/step + 2;
         int[] grid = new int[cols*rows*3], hist = new int[768];
         for (int j = 0; j < rows; j++) for (int i = 0; i < cols; i++) {
@@ -78,12 +115,12 @@ final class Pixels {
                     count++;
                 }
             for (int k = 0; k < 3; k++) {
-                int v = 255, need = notes ? count / 3 : count / 5;
-                while (v > (fine?36:86) && (need -= hist[k*256+v]) >= 0) v--;
-                grid[(j*cols+i)*3+k] = (scale * 256 + v/2) / v;
+                int v = 255, need = count / 3;
+                while (v > 36 && (need -= hist[k*256+v]) >= 0) v--;
+                grid[(j*cols+i)*3+k] = (255 * 256 + v/2) / v;
             }
         }
-        if(notes)protectColor(grid,fine);
+        protectColor(grid);
         int[] gain = new int[cols*3];
         for (int y = 0; y < h; y++) {
             int row = y / step * gain.length, dy = y % step;
@@ -95,7 +132,7 @@ final class Pixels {
                 for (int k = 0; k < 3; k++) {
                     int factor = (gain[base+k]*(step-dx) + gain[base+k+3]*dx) / step;
                     int shift = 16 - k*8;
-                    rgb |= clip((((c >> shift & 255)*factor+128) >> 8) - offset) << shift;
+                    rgb |= clip((((c >> shift & 255)*factor+128) >> 8)) << shift;
                 }
                 p[idx] = rgb;
             }
@@ -105,7 +142,7 @@ final class Pixels {
 
     // Estimate the prevailing paper tint from the whole grid. Local gains still
     // follow shadows, but a solid highlighter band must not set its own white point.
-    private static void protectColor(int[] grid,boolean fine){
+    private static void protectColor(int[] grid){
         int cells=grid.length/3;
         int[] values=new int[cells], paper=new int[3];
         for(int k=0;k<3;k++){
@@ -127,7 +164,7 @@ final class Pixels {
             if(spread<=10)continue;
             // In deep shade a small color cast is large in relative terms.
             // Allow a local white balance there, while keeping saturated ink.
-            int shade=fine?Math.max(0,Math.min(55,(low/256-380)/4)):0;
+            int shade=Math.max(0,Math.min(55,(low/256-380)/4));
             int weight=Math.min(32,Math.max(0,spread-10-shade));
             for(int k=0;k<3;k++){
                 int safe=(low+paper[k]/2)/paper[k];
@@ -166,24 +203,32 @@ final class Pixels {
 
     // A narrow and a wider neighbourhood separate fine pen edges from flat
     // paper. Keep just two previous luminance rows even at full camera size.
-    private static void detailNotes(int[] p,int w,int h){
+    private static void detailNotes(int[] p,int w,int h,boolean mono){
         int step=Math.max(16,Math.min(w,h)/26),cols=(w-1)/step+2;
         int[] grid=localTones(p,w,h,step,cols),curve=new int[2*cols];
-        int[] prev=new int[w],older=new int[w],row=new int[w];
+        int[] prev=new int[w],older=new int[w],row=new int[w],red=new int[w];
+        int ruleDepth=Math.max(2,Math.min(w,h)/240);
         for(int y=0;y<h;y++){
             int start=y*w;
             int base=(y/step)*curve.length,dy=y%step;
             for(int i=0;i<curve.length;i++)
                 curve[i]=(grid[base+i]*(step-dy)+grid[base+i+curve.length]*dy)/step;
-            for(int x=0;x<w;x++)row[x]=light(p[start+x]);
+            for(int x=0;x<w;x++){
+                int c=p[start+x];
+                row[x]=light(c);
+                if(!mono)red[x]=(c>>16&255)-Math.max(c>>8&255,c&255);
+            }
             for(int x=0;x<w;x++){
                 int i=start+x,c=p[i],lum=row[x],d=255-lum;
                 int r=c>>16&255,g=c>>8&255,b=c&255;
                 int span=Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b));
                 if(d<=4&&span<10){p[i]=0xffffffff;continue;}
-                int edge=0,peak=0;
+                int edge=0,peak=0,shoulder=0;
                 if(x>0&&x+1<w&&y>0&&y+1<h){
-                    int near=(prev[x]+row[x-1]+row[x+1]+light(p[i+w])+2)/4-lum;
+                    int below=light(p[i+w]);
+                    int near=(prev[x]+row[x-1]+row[x+1]+below+2)/4-lum;
+                    int darkest=Math.min(Math.min(row[x-1],row[x+1]),Math.min(prev[x],below));
+                    shoulder=Math.max(0,Math.min(32,(lum-darkest-7)/2));
                     int far=near;
                     if(x>1&&x+2<w&&y>1&&y+2<h)
                         far=(older[x]+row[x-2]+row[x+2]+light(p[i+2*w])+2)/4-lum;
@@ -204,8 +249,43 @@ final class Pixels {
                     int fade=Math.min(16,52-d);
                     dark-=fade*(11-Math.max(0,peak))/11;
                 }
-                int tone=clip(Math.max(lum/8,255-dark));
-                if(span<13){p[i]=0xff000000|tone*0x010101;continue;}
+                // Increase contrast across an existing edge, keeping the
+                // light side of a soft stroke from swelling into the paper.
+                int tone=clip(Math.max(lum/14,255-dark));
+                if(span<32&&density>16){
+                    if(shoulder>0)tone+=Math.min(255-tone,shoulder)*Math.min(110,tone)/110;
+                    else if(peak>12)tone=Math.max(lum/14,tone-Math.min(10,(peak-12)/2));
+                }
+                // Apply the monochrome contrast curve after local correction.
+                // Thresholding the raw page drops thin strokes in bright areas.
+                if(mono){
+                    p[i]=0xff000000|clip((tone*5-128)/4)*0x010101;
+                    continue;
+                }
+                // Subsampled red rulings often have less chroma than the
+                // camera noise floor. Require adjacent red samples and a
+                // luminance ridge, never interpolate across a black stroke.
+                // A high-resolution rule can be wider than the edge kernel.
+                // Check for a return to paper underneath it. Reject the large
+                // blue deficit of yellow highlighters and warm paper.
+                if(red[x]>=4&&red[x]<50&&span<=2*red[x]+6&&d>=9&&d<155
+                        &&(peak>=3||(y+ruleDepth<h&&light(p[i+ruleDepth*w])>=lum+12))){
+                    // Sample beyond the width of a glyph. JPEG fringe on
+                    // either side of a black pen can span several pixels.
+                    int support=0,stepX=Math.max(1,w/520);
+                    for(int t=-8;t<=8;t++){
+                        int j=x+t*stepX;
+                        if(j>=0&&j<w&&red[j]>=3&&row[j]<250)support++;
+                    }
+                    if(support>=10){
+                        int color=Math.min(116,Math.min(5*red[x]+d,3*d));
+                        int green=Math.min(255-color,Math.max(0,tone-color/3));
+                        int blue=clip(green+Math.max(-color/3,Math.min(color/3,b-g)));
+                        p[i]=0xff000000|(green+color)<<16|green<<8|blue;
+                        continue;
+                    }
+                }
+                if(span<13||red[x]>0&&span<45&&span*4<d){p[i]=0xff000000|tone*0x010101;continue;}
                 // Scale distance from gray, then slide all channels together to
                 // fit the display gamut without changing the direction of the hue.
                 int gain=Math.min(430,(span-12)*13);
@@ -217,6 +297,7 @@ final class Pixels {
                 // blended them with white. Limit saturation on bright markers.
                 int pen=Math.max(r-Math.max(g,b),b-Math.max(r,g));
                 if(pen>10)gain=Math.max(gain,Math.min(387,(pen-10)*25));
+                if(red[x]>=40&&d>=60)gain=Math.max(gain,Math.min(530,red[x]*7));
                 if(d<60)gain=Math.min(280,Math.max(gain,(span-12)*22));
                 gain=Math.min(gain,255*256/span);
                 r=(r-lum)*gain/256;g=(g-lum)*gain/256;b=(b-lum)*gain/256;
@@ -225,6 +306,69 @@ final class Pixels {
                 p[i]=0xff000000|(tone+r)<<16|(tone+g)<<8|(tone+b);
             }
             int[] tmp=older;older=prev;prev=row;row=tmp;
+        }
+    }
+
+    // Final black-point curve and low-gain unsharp mask on neutral ink.
+    // Roll the luminance rows so the blur never sees already sharpened ink.
+    static void finishNotes(int[] p,int w,int h){
+        int[] prev=new int[w],row=new int[w],next=new int[w];
+        for(int x=0;x<w;x++)row[x]=prev[x]=light(p[x]);
+        for(int y=0;y<h;y++){
+            int i=y*w,below=Math.min(h-1,y+1)*w;
+            for(int x=0;x<w;x++)next[x]=light(p[below+x]);
+            for(int x=0;x<w;x++,i++){
+                int v=row[x],c=p[i];
+                if(v>=248||v<4)continue;
+                int r=c>>16&255,g=c>>8&255,b=c&255;
+                int chroma=Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b));
+                if(chroma>=12)continue;
+                int u=Math.max(0,x-1),z=Math.min(w-1,x+1);
+                int blur=(prev[u]+2*prev[x]+prev[z]+2*(row[u]+2*v+row[z])
+                        +next[u]+2*next[x]+next[z]+8)>>4;
+                int edge=v-blur;
+                int usm=Math.abs(edge)<5?0:Math.max(-9,Math.min(6,edge/5));
+                int deepen=Math.min(12,Math.min(v/5,(255-v)/6));
+                int delta=Math.max(-v/3,usm-deepen)*(12-chroma)/12;
+                p[i]=0xff000000|clip(r+delta)<<16|clip(g+delta)<<8|clip(b+delta);
+            }
+            int[] tmp=prev;prev=row;row=next;next=tmp;
+        }
+    }
+
+    // A narrow sliver of the table may remain outside a curved sheet.
+    // Only clean long runs touching the outermost pixel with a white gap
+    // behind them. An isolated dot or a stroke extending inward stops a run.
+    private static void cleanMargins(int[] p,int w,int h){
+        if(Math.min(w,h)<256)return;
+        int depth=Math.min(24,Math.min(w,h)/150);
+        cleanSide(p,0,1,w,w,depth);
+        cleanSide(p,p.length-w,1,-w,w,depth);
+        cleanSide(p,0,w,1,h,depth);
+        cleanSide(p,w-1,w,-1,h,depth);
+    }
+
+    private static void cleanSide(int[] p,int start,int along,int inward,int size,int depth){
+        int run=0;
+        for(int t=0;t<=size;t++){
+            int i=start+t*along,k=0;
+            if(t<size){
+                while(k<depth&&light(p[i+k*inward])<241){
+                    int c=p[i+k*inward];
+                    int r=c>>16&255,g=c>>8&255,b=c&255;
+                    if(Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))>36)break;
+                    k++;
+                }
+                if(k>0&&light(p[i+k*inward])>=241&&light(p[i+(k+1)*inward])>=241){
+                    run++;
+                    continue;
+                }
+            }
+            if(run>=size/14){
+                for(int j=i-run*along;j<i;j+=along)
+                    for(int u=0;u<depth&&light(p[j+u*inward])<241;u++)p[j+u*inward]=0xffffffff;
+            }
+            run=0;
         }
     }
 

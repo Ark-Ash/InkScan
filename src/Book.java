@@ -56,6 +56,18 @@ class Book {
         String[] fields=s.split(",");float[] q=new float[8];for(int i=0;i<8;i++)q[i]=Float.parseFloat(fields[i]);return q;
     }
     void add(Bitmap b,float[] q,int mode,File raw)throws IOException{add(b,q,mode,raw,-1);}
+    // A copy should retain the JPEG bytes, but never expose a pre-redaction source.
+    void copyPage(File source)throws IOException{
+        dir.mkdirs();String id=UUID.randomUUID().toString();
+        try{
+            Files.copy(source.toPath(),page(id).toPath());
+            Files.copy(source.toPath(),original(id).toPath());
+            ids.add(id);
+            save();
+        }catch(IOException ex){
+            ids.remove(id);page(id).delete();original(id).delete();throw ex;
+        }
+    }
     void forgetReplacement(){
         String old=get("oldId");
         if(!old.isEmpty()&&!ids.contains(old)){page(old).delete();original(old).delete();meta.remove("q"+old);}
@@ -76,7 +88,9 @@ class Book {
         add(b,q,mode,raw,replace,null);
     }
     void addScan(Bitmap b,ScanPlan plan,File raw,int replace)throws IOException{
-        add(b,plan.output(),plan.mode,raw,replace,plan);
+        PageFit.Map geometry=Imaging.mapping(plan,b.getWidth(),b.getHeight());
+        float[] q=plan.output(geometry.sourceBox());
+        add(b,ScanPlan.valid(q)?q:plan.frame,plan.mode,raw,replace,plan);
     }
     private void add(Bitmap b,float[] q,int mode,File raw,int replace,ScanPlan plan)throws IOException{
         dir.mkdirs();String id=UUID.randomUUID().toString();
@@ -115,7 +129,13 @@ class Book {
                         b.eraseColor(-1);p.render(b,null,null,PdfRenderer.Page.RENDER_MODE_FOR_PRINT);add(b,null,mode,null);b.recycle();
                     }
                 }
-            }else{Bitmap b=Imaging.readScan(tmp);add(b,crop?find(b):null,mode,tmp);b.recycle();}
+            }else{
+                Bitmap b=Imaging.readScan(tmp);
+                try{
+                    if(crop)addScan(b,Imaging.align(b,new ScanPlan(find(b),mode)),tmp,-1);
+                    else add(b,null,mode,tmp);
+                }finally{b.recycle();}
+            }
         }finally{tmp.delete();}
     }
 }

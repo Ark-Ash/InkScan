@@ -236,7 +236,9 @@ public final class Edit extends Activity {
             scroll.setFillViewport(true);
             scroll.addView(choices,-2,-1);
             options.addView(scroll,-1,dp(48));
-            if (tool==FILTER && mode>=2) {
+            if (tool==PEN && brush>=3) {
+                scroll.post(()->scroll.fullScroll(View.FOCUS_RIGHT));
+            } else if (tool==FILTER && mode>=2) {
                 final int selected=mode;
                 scroll.post(()->{
                     View chip=choices.getChildAt(selected);
@@ -345,7 +347,7 @@ public final class Edit extends Activity {
             if (ticket!=revision) return;
             try {
                 if (!file.equals(cachedFile)) {
-                    Bitmap fresh = Imaging.read(file,1440);
+                    Bitmap fresh = Imaging.read(file,Math.min(2048,Imaging.previewLimit()));
                     if (source!=null) source.recycle();
                     source=fresh;
                     cachedFile=file;
@@ -456,8 +458,8 @@ public final class Edit extends Activity {
             }
             for (PointF pt : points) pt.set(1-pt.y,pt.x);
         }
-        void paint(Canvas canvas, RectF area, Paint p,Bitmap image) {
-            if(image!=null){paintSignature(canvas,area);return;}
+        void paint(Canvas canvas, RectF area, Paint p,Bitmap paper) {
+            if(this.image!=null){paintSignature(canvas,area);return;}
             float w=area.width(), h=area.height();
             PointF first=points.get(0), last=points.get(points.size()-1);
             float x=area.left+w*first.x, y=area.top+h*first.y;
@@ -469,9 +471,9 @@ public final class Edit extends Activity {
                     for(int i=0;i<4;i++){
                         float u=i%2==0?Math.min(first.x,last.x)-.004f:Math.max(first.x,last.x)+.004f;
                         float v=i<2?Math.min(first.y,last.y)-.004f:Math.max(first.y,last.y)+.004f;
-                        int px=Math.round(Math.max(0,Math.min(1,u))*(image.getWidth()-1));
-                        int py=Math.round(Math.max(0,Math.min(1,v))*(image.getHeight()-1));
-                        colors[i]=image.getPixel(px,py);
+                        int px=Math.round(Math.max(0,Math.min(1,u))*(paper.getWidth()-1));
+                        int py=Math.round(Math.max(0,Math.min(1,v))*(paper.getHeight()-1));
+                        colors[i]=paper.getPixel(px,py);
                     }
                     Bitmap patch=Bitmap.createBitmap(colors,2,2,Bitmap.Config.ARGB_8888);
                     canvas.drawBitmap(patch,null,new RectF(Math.min(x,endX),Math.min(y,endY),Math.max(x,endX),Math.max(y,endY)),new Paint(3));
