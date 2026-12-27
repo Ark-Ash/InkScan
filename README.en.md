@@ -4,7 +4,7 @@
 
 **Turn a stack of handwritten notes into a single PDF.** InkScan captures pages as you turn them, corrects perspective and reduces shadows on paper. You can adjust the edges, crop a section and compare filters before saving. Scanning and image processing run on your Android device. No account is required.
 
-**1.0**　·　Android 8.0+　·　English / 简体中文　·　By [ArkAsh](https://github.com/Ark-Ash)
+**1.1**　·　Android 8.0+　·　English / 简体中文　·　By [ArkAsh](https://github.com/Ark-Ash)
 
 ## From camera to document
 
@@ -19,9 +19,9 @@ These screenshots show sample notes from an Android UI test. Camera results depe
 ### Scan your first notebook
 
 1. **Frame the page.** Tap **EN → English** on the home screen, then **Scan**. Leave a little space around each edge and tap a line of text to focus. Wait for the page count to increase before turning the page. Use the shutter for blank or nearly identical pages.
-2. **Check the edges.** Manual shots and single-page auto captures open a preview. Use **Edges** to straighten the page, then **Crop** to keep just the section you need. Continuous auto capture saves each page directly. Tap the last thumbnail to review it.
-3. **Check the ink.** Try **Notes** for red and blue annotations, **Pencil** for faint strokes, or the original colors for photos and IDs. Zoom in and compare minus signs, decimal points and superscripts with the original.
-4. **Export.** Long-press a page to save it to your gallery. Select several documents in the library to save every page as a photo, export one PDF per document or merge them into one image PDF in list order.
+2. **Check the edges.** Manual shots and single-page auto captures open a preview. Use **Edges** to adjust the four corners. Choose **Smart crop** or **Keep edges** and use **Rotate** for 0.1° adjustments. Continuous auto capture saves each page directly. Tap the last thumbnail to review it.
+3. **Check the ink.** Try **Notes** for red ruling and colored annotations, **Pencil** for faint strokes, or the original colors for photos and IDs. Zoom in and compare minus signs, decimal points and superscripts with the original.
+4. **Export.** Tap **Save PNG** in the capture preview for a lossless render from the original. HD preview shows the saved JPG dimensions. Long-press a page to save it to your gallery. Select several documents in the library to save every page as a photo, export one PDF per document or merge them into one image PDF in list order.
 
 Open **All tools** to lay out both sides of an ID, split a book spread, stitch a long page or create a signature. Enable **Remove white background** to save a signature as a transparent PNG.
 
@@ -32,7 +32,9 @@ Open **All tools** to lay out both sides of an ID, split a book spread, stitch a
 | Auto capture, note enhancement, cropping and signatures | On device | On device |
 | JPG and image PDF export | Yes | Yes |
 | Printed Simplified Chinese and English OCR | Bundled offline models | Requires your own vision API |
-| On-device Word text export and searchable PDFs | Yes | No |
+| On-device Word export, simple tables to Excel and searchable PDFs | Yes | No |
+
+Standard can extract printed equation lines, find receipt fields, group questions for manual selection and pick key sentences offline. Translation requires a compatible translation app or your own provider. Both editions can remove colored marks and manually erase answers on a practice copy.
 
 Handwriting enhancement improves the image. The offline OCR models are intended for printed text. Check any transcription of handwriting or formulas against the original. Both builds use the same app ID, `ink.scan`. Install one at a time. In Standard, **Settings → OCR language** controls recognition independently of the interface language.
 
