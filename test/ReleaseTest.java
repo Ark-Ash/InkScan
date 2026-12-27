@@ -4,7 +4,7 @@ import java.nio.file.*;
 public final class ReleaseTest {
     public static void main(String[] args)throws Exception{
         String manifest=Files.readString(Path.of("AndroidManifest.xml"));
-        if(!manifest.contains("versionCode=\"12\"")||!manifest.contains("versionName=\"1.0\""))
+        if(!manifest.contains("versionCode=\"15\"")||!manifest.contains("versionName=\"1.1\""))
             throw new AssertionError("Release name or upgrade code");
         String main=Files.readString(Path.of("src/Main.java"));
         String nav=main.substring(main.indexOf("LinearLayout quick=quickBar"),main.indexOf("setSelecting(false);",main.indexOf("LinearLayout quick=quickBar")));

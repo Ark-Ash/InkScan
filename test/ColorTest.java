@@ -57,6 +57,9 @@ public final class ColorTest {
         check(Imaging.detailLimit(192L<<20)==3200,"small heap");
         check(Imaging.detailLimit(256L<<20)==3600,"medium heap");
         check(Imaging.detailLimit(512L<<20)==4096,"large heap");
+        check(Imaging.previewLimit(192L<<20)==1920,"small preview");
+        check(Imaging.previewLimit(256L<<20)==2400,"medium preview");
+        check(Imaging.previewLimit(512L<<20)==2688,"large preview");
         System.out.println("ColorTest OK");
     }
 }

@@ -76,6 +76,8 @@ public final class PixelsTest {
         File a = new File(folder, "a.jpg"), b = new File(folder, "b.jpg");
         ImageIO.write(new BufferedImage(37, 61, BufferedImage.TYPE_INT_RGB), "jpeg", a);
         ImageIO.write(new BufferedImage(71, 27, BufferedImage.TYPE_INT_RGB), "jpeg", b);
+        int[] size=Imaging.jpegSize(a);
+        check(size[0]==37&&size[1]==61&&Imaging.SCAN_JPEG>=95,"export quality or dimensions");
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         Imaging.pdf(Arrays.asList(a, b), buffer);
         Files.write(new File(folder, "pages.pdf").toPath(), buffer.toByteArray());
