@@ -10,6 +10,10 @@ final class ScanPlan {
     final PageFit fit;
 
     static float[] full(){return new float[]{0,0,1,0,1,1,0,1};}
+    static ScanPlan automatic(float[] q,int mode){
+        ScanPlan plan=new ScanPlan(q,mode);
+        return Arrays.equals(q,full())?plan.withSmart(false):plan;
+    }
     ScanPlan(float[] detected,int mode){
         this(valid(detected)?detected:full(),valid(detected)?detected:full(),full(),mode,PageFit.NONE,0,true);
     }

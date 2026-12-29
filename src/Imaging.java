@@ -181,8 +181,9 @@ final class Imaging {
         int[] size=sheetSize(src,sw,sh);
         int w=size[0],h=size[1];
         float[] dst,outline=null;
+        PageFit.Map fit=null;
         if(plan!=null){
-            PageFit.Map fit=plan.mapping(w,h);
+            fit=plan.mapping(w,h);
             w=fit.width;h=fit.height;dst=fit.dst;outline=fit.outline;
         }else{
             int turns=(rotate/90%4+4)%4;
@@ -196,10 +197,16 @@ final class Imaging {
         Bitmap page = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(page);
         canvas.drawColor(0xffffffff);
+        boolean finish=plan!=null&&plan.smart&&plan.fit.hasCompletion();
+        Path outside=null;
         if(outline!=null){
             Path paper=new Path();paper.moveTo(outline[0],outline[1]);
             for(int i=2;i<outline.length;i+=2)paper.lineTo(outline[i],outline[i+1]);
-            paper.close();canvas.clipPath(paper);
+            paper.close();
+            // A white mask applied before local contrast enhancement casts
+            // dark halos into the page, especially on a shaded desk.
+            if(finish){paper.setFillType(Path.FillType.INVERSE_WINDING);outside=paper;}
+            else canvas.clipPath(paper);
         }
         // Source perspective, tilt correction and final crop share a single
         // resampling step. Enhancement operates only on the rectified output.
@@ -209,6 +216,22 @@ final class Imaging {
             page.getPixels(data, 0, w, 0, 0, w, h);
             Pixels.apply(data,w,h,mode,brightness,contrast,plan==null||plan.smart);
             page.setPixels(data, 0, w, 0, 0, w, h);
+        }
+        if(outside!=null){
+            Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
+            fill.setColor(0xffffffff);
+            canvas.drawPath(outside,fill);
+            if(mode==1&&plan.fit.lines!=null){
+                canvas.save();
+                canvas.clipPath(outside);
+                fill.setColor(0xffb74e49);
+                fill.setStrokeWidth(Math.max(1,w*.0022f));
+                for(float[] l:plan.fit.lines){
+                    float[] a=fit.point(l[0],l[1]),b=fit.point(l[2],l[3]);
+                    canvas.drawLine(a[0],a[1],b[0],b[1],fill);
+                }
+                canvas.restore();
+            }
         }
         return page;
     }

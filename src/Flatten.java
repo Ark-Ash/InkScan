@@ -25,7 +25,11 @@ public final class Flatten {
                 continue;
             lines.add(curve);
         }
-        if(lines.size()<7 || !periodic(lines,height)) return false;
+        if(lines.size()<7||lines.size()>100)return false;
+        if(!periodic(lines,height)){
+            lines=consensus(lines,height);
+            if(lines.size()<9||!periodic(lines,height))return false;
+        }
 
         // At each x, nearby rulings should bend together. Fit a common shift and
         // scale versus row height, allowing curvature to reverse across a page.
@@ -191,6 +195,28 @@ public final class Flatten {
         double[] result=new double[n];
         for(int j=0;j<n;j++) result[j]=a[j][n];
         return result;
+    }
+
+    // A header, footer or long fraction bar can interrupt a regular run.
+    // Keep the longest run that agrees on pitch, allowing occasional gaps.
+    private static List<double[]> consensus(List<double[]> lines,int h){
+        List<double[]> best=new ArrayList<>();
+        for(int k=1;k<lines.size();k++){
+            double pitch=lines.get(k)[0]-lines.get(k-1)[0];
+            if(pitch<h*.012||pitch>h*.10)continue;
+            for(int start=0;start+8<lines.size();start++){
+                List<double[]> run=new ArrayList<>();
+                run.add(lines.get(start));
+                for(int j=start+1;j<lines.size();j++){
+                    double gap=lines.get(j)[0]-run.get(run.size()-1)[0];
+                    int n=(int)Math.round(gap/pitch);
+                    if(n>3)break;
+                    if(n>=1&&Math.abs(gap-n*pitch)<pitch*.12)run.add(lines.get(j));
+                }
+                if(run.size()>best.size()&&run.size()*4>=lines.size()*3&&periodic(run,h))best=run;
+            }
+        }
+        return best;
     }
 
     private static boolean periodic(List<double[]> lines,int h) {

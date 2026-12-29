@@ -18,43 +18,36 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class Capture extends UI implements TextureView.SurfaceTextureListener {
     Book book;
     TextureView preview; FrameLayout area; Outline outline; TextView hint,done,filter,one,many;
-    Switch auto;
     boolean savingPreview,selecting;
     int afterAction=-1;
     ImageView flash;
     Camera camera; int angle,mode=1,first;
     boolean multi=true,active,shooting,torch;
-    volatile boolean smart=true;
     final ExecutorService visionThread=Executors.newSingleThreadExecutor();
     final AtomicBoolean processing=new AtomicBoolean();
     volatile Vision gate=new Vision();
     float[] last;
-    long lastTime, hintUntil;
+    long lastTime, hintUntil,lastConfirmed;
     boolean finishPending,replaced;
     int replace=-1,retake=-1;
     ScanReview review;
     private boolean confirmed,retrying;
-    private long lastConfirmed;
+
     // Freeze the destination before the asynchronous camera callback. A retake
     // replaces the reviewed slot only after the new page has been encoded.
     static final class Shot {
         final int target,index;
-        final boolean review;
-        Shot(boolean multi,boolean automatic,int retake,int replace,int count){
+        Shot(int retake,int replace,int count){
             target=retake>=0?retake:replace;
             index=target>=0?target:count;
-            review=!multi||!automatic||target>=0;
         }
     }
-    volatile int hold=600;
     volatile boolean focusing;
-    int[] lastPrint;
-    float progress;
     private final FocusTarget focus=new FocusTarget();
     private String normalMode;
     private boolean canFocus,focusAreas,meteringAreas,manualPending;
     private float touchX=.5f,touchY=.5f;
-    private long ringUntil,blurSince,blockAutoUntil;
+    private long ringUntil,blurSince;
     private int ringColor;
     private Camera.Area region(float u,float v,int radius){
         int[] r=FocusTarget.rect(u,v,angle,radius);
@@ -77,7 +70,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         long now=SystemClock.elapsedRealtime();
         if(!user&&!focus.canRetry(now))return;
         int token=focus.begin(now);
-        focusing=true;frameId++;gate.interrupt();progress=0;blurSince=0;
+        focusing=true;frameId++;gate.interrupt();blurSince=0;
         touchX=u;touchY=v;ringColor=WHITE;ringUntil=now+1700;
         hint.setText(t("正在对焦…","Focusing…"));outline.invalidate();
         try{c.cancelAutoFocus();}catch(RuntimeException ignored){}
@@ -103,51 +96,32 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
     }
     private void focusDone(Camera c,int token,boolean ok){
         long now=SystemClock.elapsedRealtime();
-        if(camera!=c||!focusing||!focus.finish(token,ok,now,hold))return;
+        if(camera!=c||!focusing||!focus.finish(token,ok,now,600))return;
         focusing=false;gate.interrupt();frameId++;
         ringColor=ok?MINT:0xffffbd75;ringUntil=now+850;
-        hint.setText(ok?t("已合焦 · 保持稳定","In focus · Hold still"):t("未能合焦，请点按字迹","Focus failed. Tap the text."));
+        hint.setText(ok?t("已合焦 · 轻触快门","In focus · Tap the shutter"):t("未能合焦，请点按字迹","Focus failed. Tap the text."));
         hintUntil=now+(ok?500:1050);
-        blockAutoUntil=now+(ok?100:850);
         outline.invalidate();outline.postInvalidateDelayed(875);
         if(ok){
             preview.postDelayed(()->{
                 if(c==camera&&!shooting&&focus.active(token))resetLens(c);
-            },Math.max(1900,hold+900));
+            },1900);
         }else resetLens(c);
         if(manualPending){manualPending=false;if(hasWindowFocus())snap();}
     }
 
     int frameId;
-    final int[] delays={400,600,1000,1500};
-    private void chooseDelay(){
-        if(shooting)return;
-        gate.interrupt();
-        choose(t("画面稳定后拍摄","Hold time before capture"),new String[]{t("0.4 秒 · 快速","0.4 s · Fast"),t("0.6 秒 · 标准","0.6 s · Standard"),t("1 秒 · 稳妥","1 s · Steady"),t("1.5 秒 · 慢速","1.5 s · Slow")},i->{
-            hold=delays[i];getPreferences(0).edit().putInt("delay",hold).apply();
-            gate.interrupt();autoTitle();
-        });
-    }
     void rearm(){
         if(!shooting)frameId++;
-        gate.interrupt();progress=0;hintUntil=0;outline.invalidate();
-    }
-    private void autoTitle(){
-        auto.setChecked(smart);
-        auto.setEnabled(!retrying);
-        auto.setText(retrying?t("重拍 · 手动快门","Retake · Manual"):smart?t("自动抓拍 · ","Auto · ")+(hold/1000f)+t(" 秒"," s"):t("自动抓拍 · 关","Auto · Off"));
-        auto.setTextColor(smart?MINT:WHITE);
-        auto.setThumbTintList(android.content.res.ColorStateList.valueOf(smart?MINT:0xffd4dcdb));
-        auto.setTrackTintList(android.content.res.ColorStateList.valueOf(smart?PINE:0xff566362));
+        gate.interrupt();hintUntil=0;outline.invalidate();
     }
     private String status(Vision.State state){
         switch(state){
             case TRACKING:return t("正在确认纸张边缘","Checking edges");
             case EDGE:return t("页面贴近边缘，请稍微拉远","Move back to fit the whole page");
             case DARK:return t("光线偏暗，可开启补光","Low light. Try the torch.");
-            case FOCUS:return t("请轻触对焦，或手动拍摄","Tap to focus or capture manually");
-            case SAVED:return smart?t("此页已拍 · 翻页后继续","Page saved. Turn the page."):t("手动拍摄 · 轻触快门","Manual · Tap the shutter");
-            case STEADY:case READY:return smart?t("已找到页面 · 保持稳定","Page detected. Hold still."):t("已识别页面","Page detected");
+            case FOCUS:return t("轻触字迹对焦","Tap the text to focus");
+            case STEADY:return t("已识别页面 · 轻触快门","Page detected. Tap the shutter");
             default:return t("请将纸张放入取景框","Fit the page inside the frame");
         }
     }
@@ -156,7 +130,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
     static final int[] ACTIONS={10,11,23,-1,3,5,8,0,4,1,16};
     static String[] actionNames(){
         return new String[]{t("扫描证件","ID card"),t("扫描书籍","Book"),t("电子签名","Signature"),
-            t("扫描","Scan"),t("拍图转 Word","To Word"),t("发票识别","Invoice"),t("扫描试卷","Blank test"),
+            t("扫描","Scan"),t("拍图转 Word","To Word"),t("发票识别","Invoice"),t("去手写","Remove ink"),
             t("提取文字","Read text"),t("转 Excel","To Excel"),t("识别公式","Formulas"),t("二维码","QR code")};
     }
     private class ModeStrip extends HorizontalScrollView {
@@ -174,10 +148,13 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
             setContentDescription(t("左右滑动切换功能","Swipe to switch tools"));
             addView(rail,new FrameLayout.LayoutParams(H,W));
             String[] labels=actionNames();
-            for(int i=0;i<ACTIONS.length;i++)addMode(ACTIONS[i],labels[i]);
+            boolean ocr=Offline.available(Capture.this);
+            if(!LocalTool.supported(afterAction,ocr))afterAction=-1;
+            for(int i=0;i<ACTIONS.length;i++)
+                if(LocalTool.supported(ACTIONS[i],ocr))addMode(ACTIONS[i],labels[i]);
             if(!actions.contains(afterAction)){
                 String label=t("所选工具","Selected tool");
-                if(afterAction>=0&&afterAction<9)label=Main.ai()[afterAction];
+                if(afterAction>=0&&afterAction<9)label=LocalTool.find(afterAction).label();
                 else if(afterAction>=10&&afterAction<=15)label=Main.layout()[afterAction-10];
                 else if(afterAction==17||afterAction==18)label=Main.layout()[afterAction-11];
                 addMode(afterAction,label);
@@ -218,7 +195,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
             for(int i=0;i<actions.size();i++){
                 TextView item=(TextView)rail.getChildAt(i);
                 item.setSelected(i==index);item.setTextColor(i==index?MINT:ink);
-                item.setScaleX(i==index?1.1f:1);item.setScaleY(item.getScaleX());
+                item.setTypeface(android.graphics.Typeface.create(i==index?"sans-serif-medium":"sans-serif",0));surface(item,i==index?tint:0,14);
             }
         }
         void select(int index,boolean animate){
@@ -268,11 +245,6 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
                 float x=Math.max(r+3,Math.min(w-r-3,w*touchX)),y=Math.max(r+3,Math.min(h-r-3,h*touchY));
                 c.drawRoundRect(x-r,y-r,x+r,y+r,dp(9),dp(9),paint);
             }
-            if(smart&&progress>0){
-                paint.setStrokeWidth(dp(4));paint.setStrokeCap(Paint.Cap.ROUND);
-                paint.setColor(0x77314543);c.drawLine(w*.23f,h-dp(12),w*.77f,h-dp(12),paint);
-                paint.setColor(MINT);c.drawLine(w*.23f,h-dp(12),w*(.23f+.54f*progress),h-dp(12),paint);
-            }
             if(last==null){
                 paint.setColor(0xaaeef8f6);paint.setStrokeWidth(dp(2));
                 for(int i=0;i<4;i++){int a=i%2==0?1:-1,b=i<2?1:-1;float x=a==1?w*.08f:w*.92f,y=b==1?h*.08f:h*.92f;
@@ -294,25 +266,13 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         replace=getIntent().getIntExtra("replace",-1);
         multi=replace<0&&getIntent().getBooleanExtra("multi",true);mode=getIntent().getIntExtra("mode",1);
         LinearLayout b=row(root,58);pad(b,8,0);b.addView(icon(R.drawable.i_x,ink,t("退出","Close"),this::leave));
-        hold=getPreferences(0).getInt("delay",600);
-        smart=getPreferences(0).getBoolean("autoCapture",true);
-        auto=fill(b,new Switch(this));
-        auto.setMaxLines(1);auto.setSwitchPadding(dp(5));pad(auto,2,0);
-        auto.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        autoTitle();
-        auto.setOnCheckedChangeListener((button,on)->{
-            if(on==smart)return;
-            smart=on;rearm();autoTitle();
-            getPreferences(0).edit().putBoolean("autoCapture",on).apply();
-            hint.setText(on?t("已开启自动抓拍","Auto capture on"):t("手动拍摄 · 轻触快门","Manual · Tap the shutter"));
-            hintUntil=SystemClock.elapsedRealtime()+950;
-        });
-        b.addView(icon(R.drawable.i_timer,ink,t("抓拍等待时间","Auto-capture delay"),this::chooseDelay));
+        TextView title=fill(b,txt(t("拍摄扫描","Scan"),18,ink,true));
+        title.setGravity(Gravity.CENTER);
         flash=icon(R.drawable.i_zap_off,ink,t("补光灯","Torch"),this::light);b.addView(flash);
         area=fill(root,new FrameLayout(this));area.setBackgroundColor(0xff050909);
         preview=new TextureView(this);preview.setSurfaceTextureListener(this);area.addView(preview);
         outline=new Outline();area.addView(outline);
-        hint=txt(t("请将纸张放入取景框","Fit the page inside the frame"),14,WHITE,false);hint.setBackground(round(0xbd101919,20));pad(hint,16,9);
+        hint=txt(t("请将纸张放入取景框","Fit the page inside the frame"),14,WHITE,false);hint.setBackground(round(0xe60e191a,20));pad(hint,16,9);
         FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(H,H,Gravity.CENTER_HORIZONTAL|Gravity.TOP);hp.topMargin=dp(16);area.addView(hint,hp);
         preview.setContentDescription(t("点按字迹对焦","Tap text to focus"));
         preview.setOnClickListener(v->requestFocus(.5f,.5f,true));
@@ -323,10 +283,10 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         });
         LinearLayout tabs=row(root,58);pad(tabs,Lang.english()?8:16,4);
         one=fill(tabs,action(t("单页","Single"),ink,()->{if(!shooting){multi=false;rearm();tabs();}}));
-        many=fill(tabs,action(t("多页","Multi"),ink,()->{if(!shooting){multi=true;rearm();tabs();}}));
+        gap(tabs,6);many=fill(tabs,action(t("多页","Multi"),ink,()->{if(!shooting){multi=true;rearm();tabs();}}));
         gap(tabs,12);filter=action(names()[mode]+" ▾",MINT,()->{
             if(shooting)return;gate.interrupt();
-            choose(t("拍摄效果","Scan filter"),names(),i->{
+            select(t("拍摄效果","Scan filter"),names(),mode,i->{
                 mode=i;filter.setText(names()[i]+" ▾");
                 if(i==8)toast(t("适合深色笔迹，可能淡化铅笔和浅色批注","Best for dark ink. Pencil and light marks may fade."));
                 if(i==5)toast(t("彩色印刷内容也会被去除","This also removes printed colors."));
@@ -364,7 +324,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         state.putInt("first",first);state.putInt("action",afterAction);
         state.putBoolean("multi",multi);state.putInt("effect",mode);
     }
-    void tabs(){one.setTextColor(!multi?NIGHT:sub);many.setTextColor(multi?NIGHT:sub);one.setBackground(round(!multi?MINT:tile,25));many.setBackground(round(multi?MINT:tile,25));}
+    void tabs(){one.setTextColor(!multi?NIGHT:sub);many.setTextColor(multi?NIGHT:sub);one.setSelected(!multi);many.setSelected(multi);surface(one,!multi?MINT:tile,16);surface(many,multi?MINT:tile,16);}
     Intent resultAction(){return new Intent().putExtra("action",afterAction);}
     void updateDone(){done.setText(t("完成 ","Done ")+book.ids.size());}
     void leave(){if(shooting||busy){finishPending=true;return;}if(replaced)setResult(RESULT_OK,new Intent().putExtra("position",replace));else setResult(book.ids.size()>first?RESULT_OK:RESULT_CANCELED,resultAction());finish();}
@@ -374,8 +334,8 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
     }
     void resumeScan(int retry,boolean repeating){
         if(shooting||busy)return;
-        review.hide();retake=retry;retrying=repeating;autoTitle();
-        last=null;lastPrint=null;lastTime=lastConfirmed=0;confirmed=false;
+        review.hide();retake=retry;retrying=repeating;
+        last=null;lastTime=lastConfirmed=0;confirmed=false;
         rearm();gate.restart();
         hint.setText(retrying?retryHint():t("请将纸张放入取景框","Fit the page inside the frame"));
         if(retrying)hintUntil=SystemClock.elapsedRealtime()+2000;
@@ -398,8 +358,8 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
     public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
     public boolean onSurfaceTextureDestroyed(SurfaceTexture t){stop();return true;}
     void stop(){
-        Camera c=camera;camera=null;last=null;lastPrint=null;focusing=false;frameId++;gate.restart();
-        focus.reset();manualPending=false;blurSince=ringUntil=blockAutoUntil=0;progress=0;
+        Camera c=camera;camera=null;last=null;focusing=false;frameId++;gate.restart();
+        focus.reset();manualPending=false;blurSince=ringUntil=0;
         if(c!=null)try{c.setPreviewCallbackWithBuffer(null);c.stopPreview();}catch(Exception ignored){}finally{c.release();}
         if(!busy)shooting=false;
     }
@@ -454,7 +414,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
-        if(!focus){if(!shooting)frameId++;gate.interrupt();progress=0;manualPending=false;}
+        if(!focus){if(!shooting)frameId++;gate.interrupt();manualPending=false;}
     }
     void frame(byte[] data,Camera c,int w,int h){
         if(camera!=c||data==null)return;
@@ -463,21 +423,18 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         visionThread.execute(()->{
             try{
                 float[] raw=current.detectPreview(data,w,h,now);
-                boolean fire=current.analyze(raw,data,w,h,now,hold);
+                current.analyze(raw,data,w,h,now);
                 Vision.State state=current.state();
-                int[] fingerprint=current.snapshot();
-                float ratio=current.progress();
                 boolean fresh=current.fresh();
                 float[] box=current.outline();
                 float[] aim=state==Vision.State.FOCUS&&box!=null?FocusTarget.ink(data,w,h,box,angle):null;
                 float[] q=rotate(box,angle);
                 runOnUiThread(()->{
                     if(camera!=c||review.visible()||(shooting&&!savingPreview)||selecting||focusing||current!=gate||!hasWindowFocus()||id!=frameId)return;
-                    progress=smart&&!shooting&&!retrying?ratio:0;
                     last=q;
                     confirmed=fresh&&state!=Vision.State.TRACKING&&state!=Vision.State.EDGE;
-                    if(confirmed){lastPrint=fingerprint;lastTime=lastConfirmed=now;}
-                    else{lastPrint=null;lastTime=0;}
+                    lastTime=confirmed?now:0;if(confirmed)lastConfirmed=now;
+
                     outline.invalidate();
                     if(shooting||busy||finishPending)return;
                     if(state==Vision.State.FOCUS){
@@ -489,7 +446,6 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
                     }else blurSince=0;
                     String status=retrying?retryHint():status(state);
                     if(now>hintUntil&&!status.contentEquals(hint.getText())){hint.setText(status);hintUntil=now+350;}
-                    if(fire&&smart&&!retrying&&now>=blockAutoUntil&&SystemClock.elapsedRealtime()-now<250)snap(true);
                 });
             }finally{runOnUiThread(()->{processing.set(false);if(camera==c)c.addCallbackBuffer(data);});}
         });
@@ -519,20 +475,18 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
         if(!draft)return upright;
         upright.recycle();return Imaging.read(file,Imaging.previewLimit());
     }
-    void snap(){snap(false);}
-    private void snap(boolean automatic){
+    void snap(){
         if(camera==null||shooting||busy||selecting||review.visible())return;
         if(focusing){manualPending=true;return;}
-        shooting=true;progress=0;hint.setText(t("正在拍摄…","Capturing…"));
+        shooting=true;hint.setText(t("正在拍摄…","Capturing…"));
         float[] q=confirmed&&SystemClock.elapsedRealtime()-lastTime<250?last:null;
-        Shot shot=new Shot(multi,automatic,retake,replace,book.ids.size());
-        final int[] fingerprint=q==null?null:lastPrint;
+        Shot shot=new Shot(retake,replace,book.ids.size());
         final int token=++frameId;
         focusing=false;
         preview.postDelayed(()->{
             if(token==frameId&&shooting&&!busy&&active){
                 finishPending=false;
-                stop();start();smart=false;autoTitle();toast(t("相机未返回照片，请重新拍摄","No photo received. Try again."));
+                stop();start();toast(t("相机未返回照片，请重新拍摄","No photo received. Try again."));
             }
         },5500);
         try{camera.takePicture(null,null,(bytes,c)->{
@@ -540,12 +494,10 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
             focus.reset();ringUntil=0;resetLens(c);
             try{c.startPreview();}catch(RuntimeException ex){stop();start();shooting=true;}
             int effect=mode,rotation=angle;
-            boolean draft=shot.review&&!finishPending;
+            boolean draft=!finishPending;
             if(draft)review.begin(shot.index);
             else hint.setText(t("正在保存第 ","Saving page ")+(shot.index+1)+t(" 页…","…"));
             busy=true;savingPreview=!draft;
-            Vision fired=gate;
-            int[] previous=fired.reserve(fingerprint);
             io.execute(()->{
                 File raw=null;
                 Bitmap photo=null;
@@ -555,7 +507,7 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
                     try(FileOutputStream o=new FileOutputStream(raw)){o.write(bytes);}
                     if(draft)quickPreview(raw,rotation,q,effect);
                     photo=readPhoto(raw,rotation,draft);
-                    ScanPlan plan=Imaging.align(photo,new ScanPlan(Book.find(photo,q),effect));
+                    ScanPlan plan=Imaging.align(photo,ScanPlan.automatic(Book.find(photo,q),effect));
                     if(draft){
                         Bitmap scan=Imaging.renderScan(photo,plan);
                         File source=raw;
@@ -582,9 +534,9 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
                 }catch(Exception|OutOfMemoryError error){
                     android.util.Log.e("Ink","capture",error);
                     runOnUiThread(()->{
-                        savingPreview=false;busy=false;shooting=false;frameId++;fired.saved(previous);
+                        savingPreview=false;busy=false;shooting=false;frameId++;gate.restart();
                         if(isDestroyed()||isFinishing())return;
-                        review.hide();finishPending=false;smart=false;autoTitle();
+                        review.hide();finishPending=false;
                         hint.setText(t("照片处理失败，请检查剩余空间","Cannot process photo. Check free space."));
                         hintUntil=SystemClock.elapsedRealtime()+2600;
                     });
@@ -595,10 +547,10 @@ public class Capture extends UI implements TextureView.SurfaceTextureListener {
                     }
                 }
             });
-        });}catch(RuntimeException e){shooting=false;smart=false;autoTitle();toast(t("拍摄失败，请重试","Capture failed. Try again."));stop();start();}
+        });}catch(RuntimeException e){shooting=false;toast(t("拍摄失败，请重试","Capture failed. Try again."));stop();start();}
     }
     private void finishShot(){
         savingPreview=false;busy=shooting=false;frameId++;
-        retrying=false;retake=-1;autoTitle();
+        retrying=false;retake=-1;
     }
 }

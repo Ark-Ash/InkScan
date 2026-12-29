@@ -2,7 +2,7 @@ package ink.scan;
 
 import java.util.Arrays;
 
-/** Luminance-only document finder and automatic shutter. Coordinates follow the input sensor. */
+/** Luminance-only document finder and framing feedback. Coordinates follow the input sensor. */
 public final class Vision {
     private static final int LIMIT=256, KEEP=7;
     private static final class Line {
@@ -151,7 +151,60 @@ public final class Vision {
         }
         searchedAt=ms;
         float[] q=detect(y,w,h);
-        return q!=null&&hasBorder(q,y,w,h)?q:null;
+        return recover(y,w,h,q!=null&&hasBorder(q,y,w,h)?q:null);
+    }
+
+    // A textbook panel may have four straight, high-contrast sides. Check
+    // for more lines of print beyond the box, well away from the edge.
+    static boolean cutsText(byte[] y,int w,int h,float[] q){
+        float span=Math.max(Math.max(q[2]-q[0],q[4]-q[6]),Math.max(q[7]-q[1],q[5]-q[3]));
+        if(span<.72f)return false;
+        int r=Math.max(2,Math.min(w,h)/220);
+        for(int side=0;side<4;side++){
+            int a=side*2,b=(a+2)%8;
+            float x=q[a]*w,z=q[a+1]*h,dx=q[b]*w-x,dz=q[b+1]*h-z;
+            float radius=(float)(Math.min(w,h)/Math.max(1,Math.hypot(dx,dz)));
+            float u=dz*radius,v=-dx*radius;
+            int rows=0,inkBands=0;
+            for(int j=0;j<20;j++){
+                float d=.045f+j*.008f;
+                int light=0,marks=0,coverage=0;
+                for(int i=0;i<64;i++){
+                    float t=.08f+i*.0133f;
+                    int col=(int)(x+t*dx+d*u),row=(int)(z+t*dz+d*v);
+                    if(col<r||col>=w-r||row<r||row>=h-r)continue;
+                    int p=row*w+col,c=y[p]&255;
+                    int high=Math.max(Math.max(y[p+r]&255,y[p-r]&255),Math.max(y[p+r*w]&255,y[p-r*w]&255));
+                    if(high>=101)light++;
+                    if(high>=98&&high-c>23){marks++;coverage|=1<<(i/8);}
+                }
+                if(light>=33&&marks>=3&&Integer.bitCount(coverage)>=2){
+                    rows++;inkBands|=coverage;
+                }
+            }
+            if(rows>=5&&Integer.bitCount(inkBands)>=4)return true;
+        }
+        return false;
+    }
+
+
+    private static float[] recover(byte[] y,int w,int h,float[] q){
+        if(y==null||w<160||h<160||y.length/w<h||Math.min(w,h)<.3*Math.max(w,h))return q;
+        float a=q==null?0:((q[4]-q[0])*(q[7]-q[3])-(q[5]-q[1])*(q[6]-q[2]))*.5f;
+        if(a>.84f&&a<.999f)return q;
+        float[] near=PageRim.find(y,w,h);
+        if(near!=null)return near;
+        if(litPanel(y,w,h))return q;
+        if(q!=null&&a<.72f&&cutsText(y,w,h,q))q=null;
+        if(q==null)a=0;
+        if(a>.44f&&a<.999f)return q;
+        float[] page=new PageLocator(y,w,h).locate();
+        if(page==null)return q;
+        float area=((page[4]-page[0])*(page[7]-page[3])-(page[5]-page[1])*(page[6]-page[2]))*.5f;
+        // Large partial views are handled by the full-page and close-up passes.
+        if(area>.38f||cutsText(y,w,h,page))return q;
+        for(float value:page)if(value<.045f||value>.955f)return q;
+        return page;
     }
 
     // A line of handwriting may look like a page edge up close. Check for
@@ -270,7 +323,8 @@ public final class Vision {
                 if(Math.hypot(preview[i]-photo[i],preview[i+1]-photo[i+1])<.05)same++;
             if(same>=2&&brightOutline(photo,y,w,h)&&!brightOutline(preview,y,w,h))preview=null;
         }
-        return refine(y,w,h,chooseStill(preview,photo));
+        float[] q=PageBoundary.check(y,w,h,refine(y,w,h,chooseStill(preview,photo)));
+        return recover(y,w,h,PageBoundary.protect(y,w,h,q));
     }
 
     private static boolean brightOutline(float[] q,byte[] y,int w,int h){
@@ -394,54 +448,24 @@ public final class Vision {
         return crisp>Math.max(15,edges/6);
     }
     private final PageTrack track=new PageTrack();
-    private boolean paused;
-    private int recovered;
     private boolean fresh;
+    private State state=State.SEARCH;
+    enum State { TRACKING, SEARCH, EDGE, DARK, FOCUS, STEADY }
+    synchronized State state(){return state;}
     synchronized float[] outline(){return track.box==null?null:track.box.clone();}
     synchronized boolean fresh(){return fresh;}
-    synchronized void restart(){track.clear();interrupt();paused=false;fresh=false;recovered=0;}
+    synchronized void restart(){track.clear();interrupt();searchedAt=-1;}
+    synchronized void interrupt(){fresh=false;state=State.SEARCH;}
 
-    synchronized boolean analyze(float[] detected,byte[] data,int w,int h,long ms,int hold){
-        if(track.box==null&&detected!=null&&clipped(detected)){
-            restart();state=State.EDGE;return false;
-        }
+    // Only report what is visible. The shutter belongs exclusively to Capture.snap().
+    synchronized void analyze(float[] detected,byte[] data,int w,int h,long ms){
         fresh=track.observe(detected,ms);
-        if(!fresh){
-            recovered=0;progress=0;
-            if(track.box!=null){
-                paused=true;
-                state=State.TRACKING;
-                return false;
-            }
-            paused=false;
-            return update(null,data,w,h,ms,hold);
-        }
-        if(paused){
-            if(anchor!=null)since+=Math.max(0,ms-lastMs);
-            paused=false;
-        }
-        // Never smooth an off-screen corner or a moving document into eligibility.
-        if(clipped(detected)){
-            interrupt();state=State.EDGE;recovered=0;return false;
-        }
+        if(detected!=null&&clipped(detected)){state=State.EDGE;return;}
+        if(!fresh){state=track.box==null?State.SEARCH:State.TRACKING;return;}
         float distance=0;
         for(int i=0;i<8;i++)distance+=Math.abs(detected[i]-track.box[i]);
-        if(distance>.135f){interrupt();state=State.TRACKING;recovered=0;return false;}
-        recovered++;
-        boolean fire=update(track.box,data,w,h,ms,hold);
-        return fire&&recovered>=2;
+        state=distance>.135f?State.TRACKING:inspect(track.box,data,w,h);
     }
-
-    enum State { TRACKING, SEARCH, EDGE, DARK, FOCUS, STEADY, SAVED, READY }
-    private long since,lastMs=-1;
-    private int samples;
-    private float[] anchor;
-    private int[] initial,latest,captured;
-    private boolean turned;
-    private State state=State.SEARCH;
-    private float progress;
-    State state(){return state;}
-    float progress(){return progress;}
 
     // Never let a sharp table edge compensate for an out-of-focus sheet.
     private static State inspect(float[] q,byte[] data,int w,int h){
@@ -469,158 +493,5 @@ public final class Vision {
         }
         if(n==0||bright<55*n)return State.DARK;
         return crisp<Math.max(14,edges/8)?State.FOCUS:State.STEADY;
-    }
-
-    synchronized void interrupt(){anchor=null;progress=0;samples=0;lastMs=-1;latest=null;}
-    synchronized int[] snapshot(){return latest;}
-    synchronized void saved(int[] page){captured=page;turned=false;interrupt();}
-    synchronized int[] reserve(int[] page){
-        int[] previous=captured;
-        saved(page);
-        return previous;
-    }
-    public synchronized void saved(){saved(latest);}
-    public synchronized void reset(){restart();saved(null);latest=null;state=State.SEARCH;}
-
-    public boolean update(float[] quad,byte[] y,int w,int h,long elapsedMs) {
-        return update(quad,y,w,h,elapsedMs,600);
-    }
-    synchronized boolean update(float[] quad,byte[] y,int w,int h,long ms,int hold) {
-        state=inspect(quad,y,w,h);
-        if(state!=State.STEADY) {
-            latest=null;
-            if(captured!=null && (quad==null||state==State.FOCUS))turned=true;
-            interrupt();
-            return false;
-        }
-        int[] print=fingerprint(quad,y,w,h);
-        latest=print;
-        // Held duplicates must not accumulate time toward the next shutter.
-        if(captured!=null&&!newPage(captured,print)){
-            anchor=null;samples=0;progress=0;state=State.SAVED;return false;
-        }
-        boolean stable=anchor!=null && ms>lastMs && ms-lastMs<=320;
-        lastMs=ms;
-        float drift=0;
-        for(int i=0;i<8&&stable;i++){
-            float delta=Math.abs(anchor[i]-quad[i]);
-            if(delta>.034f)stable=false;
-            drift+=delta;
-        }
-        if(drift>.115f)stable=false;
-        if(!stable || changed(initial,print) || differentText(initial,print)){
-            anchor=quad.clone();since=ms;initial=print;samples=0;
-        }
-        samples++;
-        progress=Math.min(1f,Math.min(samples/4f,(ms-since)/(float)hold));
-        if(progress<1)return false;
-        state=State.READY;return true;
-    }
-
-    // Estimate local paper luminance so moving shadows do not count as new writing.
-    private static int[] fingerprint(float[] q,byte[] y,int w,int h) {
-        int[] out=new int[1024+96*96],white=new int[8*8];
-        for(int row=0;row<192;row++){
-            float v=.045f+(row+.5f)*.91f/192;
-            float x0=q[0]+v*(q[6]-q[0]), x1=q[2]+v*(q[4]-q[2]);
-            float y0=q[1]+v*(q[7]-q[1]), y1=q[3]+v*(q[5]-q[3]);
-            for(int col=0;col<192;col++){
-                float u=.045f+(col+.5f)*.91f/192;
-                int px=(int)((x0+u*(x1-x0))*w), py=(int)((y0+u*(y1-y0))*h);
-                int pos=px+py*w;
-                int v0=y[pos]&255;
-                if(px>1&&px<w-2&&py>1&&py<h-2){
-                    int dx=Math.abs((y[pos-2]&255)-(y[pos+2]&255));
-                    int dy=Math.abs((y[pos-2*w]&255)-(y[pos+2*w]&255));
-                    out[1024+(row/2)*96+col/2]+=Math.min(96,Math.max(dx,dy));
-                }
-                out[(row/6)*32+col/6]+=v0;
-                int j=(row/24)*8+col/24;
-                white[j]=Math.max(white[j],v0);
-            }
-        }
-        for(int i=0;i<1024;i++){
-            int light=Math.max(65,white[(i/128)*8+(i%32)/4]);
-            out[i]=Math.max(0,255-out[i]*255/(36*light));
-        }
-        // Remove repeated horizontal and vertical rules from the texture.
-        for(int row=0;row<96;row+=16)for(int col=0;col<96;col+=16){
-            int base=1024+row*96+col;
-            for(int j=0;j<16;j++){
-                int sum=0;
-                for(int i=0;i<16;i++)sum+=out[base+j*96+i];
-                for(int i=0;i<16;i++)out[base+j*96+i]-=sum/16;
-            }
-            for(int i=0;i<16;i++){
-                int sum=0;
-                for(int j=0;j<16;j++)sum+=out[base+j*96+i];
-                for(int j=0;j<16;j++)out[base+j*96+i]-=sum/16;
-            }
-        }
-        return out;
-    }
-
-    private boolean newPage(int[] a,int[] b){
-        // Large local occlusions can move the mean enough to pass changed().
-        // Require differences across the page or a change in stroke texture.
-        int affected=0,large=0;
-        for(int i=0;i<1024;i++){
-            int d=Math.abs(a[i]-b[i]);
-            if(d>12)affected++;
-            if(d>28)large++;
-        }
-        if(affected>=175&&changed(a,b))return true;
-        if(turned&&large*20<1024&&localChange(a,b))return true;
-        return differentText(a,b);
-    }
-
-    private static boolean localChange(int[] a,int[] b){
-        // Ignore binding, page shadows and background that enter along the outer margin.
-        for(int y=3;y<29;y++)for(int x=3;x<29;x++){
-            int sum=0;
-            for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
-                int p=(y+j)*32+x+i;sum+=a[p]-b[p];
-            }
-            if(Math.abs(sum)>9*65)return true;
-        }
-        return false;
-    }
-
-    // Match local stroke texture after compensating for small corner errors.
-    // A fingertip or gutter can disturb a few tiles without replacing the page.
-    private static final int[] SHIFTS={0,-1,1,-2,2,-3,3,-4,4};
-    private static boolean differentText(int[] a,int[] b){
-        int same=0,used=0;
-        for(int y=12;y<84;y+=18)for(int x=12;x<84;x+=18){
-            int origin=1024+y*96+x;
-            int sa=0,aa=0;
-            for(int j=0;j<18;j+=2)for(int i=0;i<18;i+=2){
-                int u=a[origin+j*96+i];sa+=u;aa+=u*u;
-            }
-            int va=81*aa-sa*sa;
-            if(va<81*81*100)continue;
-            used++;
-            search:for(int dy:SHIFTS)for(int dx:SHIFTS){
-                int offset=dy*96+dx,sb=0,bb=0,ab=0;
-                for(int j=0;j<18;j+=2)for(int i=0;i<18;i+=2){
-                    int k=origin+j*96+i,u=a[k],v=b[k+offset];
-                    sb+=v;bb+=v*v;ab+=u*v;
-                }
-                int vb=81*bb-sb*sb,cov=81*ab-sa*sb;
-                if(vb>=81*81*100&&cov>0&&(double)cov*cov>.41*.41*va*vb){
-                    if(++same>=6)return false;
-                    break search;
-                }
-            }
-        }
-        return used>=6&&same*3<used;
-    }
-
-    private static boolean changed(int[] a,int[] b) {
-        int sum=0;
-        for(int i=0;i<1024;i++)sum+=a[i]-b[i];
-        int bias=sum/1024,diff=0;
-        for(int i=0;i<1024;i++)diff+=Math.abs(a[i]-b[i]-bias);
-        return diff>1024*11;
     }
 }

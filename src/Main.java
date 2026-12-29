@@ -27,7 +27,7 @@ public class Main extends UI {
         String[] choices={t("制作签名 · 去白底并保存 PNG","Create signature · Save as PNG"),
                 t("给文档签名","Sign a document"),
                 t("当前页去白底 · 保留全部图文","Remove paper · Keep all page content")};
-        choose(t("电子签名","Signature"),current==null?Arrays.copyOf(choices,2):choices,i->{
+        choose(t("电子签名","Signature"),current==null?Arrays.copyOf(choices,2):choices,new int[]{R.drawable.i_signature,R.drawable.i_pen_line,R.drawable.i_image},i->{
             if(i==1){route(23);return;}
             if(i==0){openSignature(null);return;}
             File source=page();
@@ -44,8 +44,6 @@ public class Main extends UI {
     String query="";
     ListView list;
     TextView pageNum;
-    static String[] ai(){return new String[]{t("提取文字","Read text"),t("识别公式","Formulas"),t("中英翻译","Translate"),t("转 Word","Word"),t("转 Excel","Excel"),t("发票识别","Invoices"),t("整理错题","Mistakes"),t("内容摘要","Summary"),t("试卷还原","Blank test")};}
-    final int[] aiIcons={R.drawable.i_scan_text,R.drawable.i_sigma,R.drawable.i_languages,R.drawable.i_file_text,R.drawable.i_file_spreadsheet,R.drawable.i_receipt_text,R.drawable.i_notebook_pen,R.drawable.i_sparkles,R.drawable.i_eraser};
     static String[] layout(){return new String[]{t("证件拼版","ID layout"),t("书籍分栏","Split book"),t("拼长图","Stack pages"),t("证件照","ID photo"),t("压缩文档","Compress"),t("重叠拼接","Stitch"),t("曲面展平","Flatten"),t("笔记重扫","Rescan")};}
     final int[] layoutIcons={R.drawable.i_credit_card,R.drawable.i_book_open,R.drawable.i_combine,R.drawable.i_scan_face,R.drawable.i_file_output,R.drawable.i_layers,R.drawable.i_book_open_text,R.drawable.i_notebook_pen};
     @Override protected void onCreate(Bundle state){
@@ -116,7 +114,7 @@ public class Main extends UI {
 
     private void selectionBar(){
         LinearLayout bar=row(root,52);pad(bar,16,2);
-        selectionCount=fill(bar,txt("",14,sub,false));
+        selectionCount=fill(bar,txt("",15,ink,true));
         selectionCount.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         selectButton=action("",accent,()->setSelecting(!selecting));
         allButton=txt("",15,accent,true);
@@ -131,6 +129,7 @@ public class Main extends UI {
             v.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         }
         boolean enabled=!selection.rows.isEmpty();
+        bar.setVisibility(enabled?View.VISIBLE:View.GONE);
         for(TextView v:new TextView[]{selectButton,allButton}){
             v.setEnabled(enabled);v.setAlpha(enabled?1:.42f);
         }
@@ -140,7 +139,7 @@ public class Main extends UI {
         if(!selecting)selection.clear();
         int count=selection.size(),total=selection.rows.size();
         selectionCount.setText(selecting?t("已选 ","Selected ")+count+" / "+total:
-                total+t(" 份文档",total==1?" file":" files"));
+                (getResources().getConfiguration().screenWidthDp>=360&&tab==0&&query.isEmpty()&&getPreferences(0).getInt("sort",0)==0?t("最近修改 · ","Recent · "):"")+total+t(" 份",total==1?" file":" files"));
         selectButton.setText(selecting?t("取消","Cancel"):t("选择文件","Select files"));
         allButton.setText(selection.all()?t("取消全选","Deselect all"):t("全选","Select all"));
         allButton.setSelected(selection.all());
@@ -158,7 +157,7 @@ public class Main extends UI {
                     if(selection.size()==1){saveSelectedPdf();return;}
                     choose(t("导出 PDF","Export PDF"),new String[]{
                         t("分别导出 · 每份文档一个 PDF","Separate PDFs · One per document"),
-                        t("合并为一个 PDF","Combine into one PDF")},k->{
+                        t("合并为一个 PDF","Combine into one PDF")},new int[]{R.drawable.i_files,R.drawable.i_combine},k->{
                         if(k==1)saveSelectedPdf();
                         else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),FOLDER);
                     });
@@ -231,17 +230,19 @@ public class Main extends UI {
         brand.setAutoSizeTextTypeUniformWithConfiguration(16,24,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         TextView lang=action(t("EN","ZH"),accent,()->languageSettings(false));
         lang.setContentDescription(t("切换界面语言 · English","Change language"));
-        lang.setMinWidth(dp(48));pad(lang,0,0);top.addView(lang);
+        lang.setMinWidth(dp(48));pad(lang,0,0);surface(lang,tile,16);top.addView(lang,H,dp(48));gap(top,4);
         top.addView(icon(R.drawable.i_search,ink,t("搜索","Search"),()->prompt(t("按标题或标签查找","Search titles or tags"),query,s->{query=s;home();})));
-        LinearLayout actions=row(root,84);pad(actions,15,4);
+        boolean shortPage=getResources().getConfiguration().screenHeightDp<600;
+        LinearLayout actions=row(root,shortPage?72:112);pad(actions,16,4);
         primary(actions,R.drawable.i_camera,t("拍摄扫描","Scan"),PINE,WHITE,()->capture(null));
         gap(actions,10);primary(actions,R.drawable.i_image_plus,t("导入文件","Import"),tint,accent,()->pick(null));
-        LinearLayout tabs=row(root,50);pad(tabs,14,0);
+        gap(root,8);LinearLayout tabs=row(root,48);pad(tabs,16,0);
         String[] categories={t("全部","All"),t("收藏","Starred"),t("回收站","Trash")};
         for(int i=0;i<3;i++){int k=i;TextView t=action(categories[i],tab==i?accent:sub,()->{if(tab!=k){tab=k;home();}});
-            if(tab==i){t.setBackground(round(tint,20));t.setSelected(true);}tabs.addView(t,H,dp(40));}
-        fill(tabs,new Space(this));
-        tabs.addView(icon(R.drawable.i_list,ink,t("排序","Sort"),()->choose(t("文档排序","Sort documents"),new String[]{t("最近修改","Recently edited"),t("按标题","Title"),t("页数从多到少","Most pages")},this::sortHome)));
+            pad(t,4,0);t.setMaxLines(1);t.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            if(tab==i){surface(t,tint,16);t.setSelected(true);}fill(tabs,t);}
+        gap(tabs,8);
+        tabs.addView(icon(R.drawable.i_list,ink,t("排序","Sort"),()->select(t("文档排序","Sort documents"),new String[]{t("最近修改","Recently edited"),t("按标题","Title"),t("页数从多到少","Most pages")},getPreferences(0).getInt("sort",0),this::sortHome)));
         if(!query.isEmpty()){TextView found=action(t("搜索  ","Search  ")+query+"   ×",accent,()->{query="";home();});single(found);root.addView(found,W,H);}
         selection=new Selection(library,tab,query);
         ArrayList<Book> rows=selection.rows;
@@ -253,18 +254,18 @@ public class Main extends UI {
         }
         else if(order==2)rows.sort((a,b)->Integer.compare(b.ids.size(),a.ids.size()));
         if(rows.isEmpty()){
-            LinearLayout empty=fill(root,box(false));empty.setGravity(17);empty.addView(new Paper(this),dp(178),dp(147));gap(empty,18);
+            LinearLayout empty=fill(root,box(false));empty.setGravity(17);if(!shortPage){empty.addView(new Paper(this),dp(158),dp(130));gap(empty,16);}
             empty.addView(txt(!query.isEmpty()?t("没有找到相关文档","No matches"):tab==2?t("回收站为空","Trash is empty"):tab==1?t("还没有收藏","No starred scans"):t("从第一页开始","Scan your first page"),21,ink,true));
-            gap(empty,9);empty.addView(txt(!query.isEmpty()?t("点击上方搜索词清除筛选","Tap the search above to clear it"):tab==2?t("移到这里的文档可以随时还原","You can restore documents from here."):tab==1?t("轻点文档旁的星标，方便下次查找","Tap the star beside a document to find it here."):t("对准纸张自动抓拍，也可导入图片或 PDF","Point the camera at a page or import photos or a PDF."),14,sub,false));
+            gap(empty,9);empty.addView(txt(!query.isEmpty()?t("点击上方搜索词清除筛选","Tap the search above to clear it"):tab==2?t("移到这里的文档可以随时还原","You can restore documents from here."):tab==1?t("轻点文档旁的星标，方便下次查找","Tap the star beside a document to find it here."):t("对准纸张后轻触快门，也可导入图片或 PDF","Tap the shutter to scan a page or import photos or a PDF."),14,sub,false));
             for(int j=0;j<empty.getChildCount();j++)if(empty.getChildAt(j) instanceof TextView){
                 TextView t=(TextView)empty.getChildAt(j);t.setGravity(17);pad(t,14,0);
             }
-            gap(empty,40);
+            gap(empty,8);
         }else{
             ListView docs=fill(root,new ListView(this));docs.setDivider(null);docs.setPadding(dp(16),dp(5),dp(16),dp(14));docs.setClipToPadding(false);
             docAdapter=new Rows(rows.size()){
                 public View getView(int i,View reuse,ViewGroup p){
-                    Book b=rows.get(i);LinearLayout outer=box(false);LinearLayout row=row(outer,106);pad(row,12,10);
+                    Book b=rows.get(i);LinearLayout outer=box(false);LinearLayout row=row(outer,getResources().getConfiguration().fontScale>1.2?136:112);pad(row,12,10);
                     boolean checked=selecting&&selection.contains(b);
                     press(row,checked?tint:tile,18,()->{
                         if(selecting)toggleDocument(b);else if(tab==2)recycle(b);else show(b);
@@ -274,7 +275,7 @@ public class Main extends UI {
                     ImageView cover=new ImageView(Main.this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                     cover.setBackground(round(line,6));cover.setClipToOutline(true);row.addView(cover,dp(60),dp(80));thumb(cover,b.page(b.ids.get(0)),220);
                     gap(row,14);LinearLayout labels=fill(row,box(false));labels.setGravity(Gravity.CENTER_VERTICAL);
-                    TextView name=txt(b.get("name"),16,ink,true);single(name);labels.addView(name,W,H);
+                    TextView name=txt(b.get("name"),16,ink,true);name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(name,W,H);
                     gap(labels,6);String tag=b.get("tag");TextView desc=txt(Lang.pages(b.ids.size())+"   ·   "+new SimpleDateFormat("MM/dd  HH:mm",Lang.locale()).format(new Date(new File(b.dir,"meta").lastModified()))+(tag.isEmpty()?"":"   ·   "+tag),13,sub,false);
                     single(desc);labels.addView(desc,W,H);
                     if(selecting){
@@ -282,8 +283,8 @@ public class Main extends UI {
                         check.setButtonTintList(android.content.res.ColorStateList.valueOf(checked?accent:sub));
                         check.setContentDescription(b.get("name"));check.setChecked(checked);
                         check.setOnClickListener(v->toggleDocument(b));
-                        row.addView(check,dp(44),dp(48));
-                    }else row.addView(icon(tab==2?R.drawable.i_archive_restore:R.drawable.i_star,b.yes("star")?0xffcf8c16:sub,tab==2?t("还原","Restore"):t("切换收藏","Toggle star"),()->{if(tab==2)recycle(b);else change(b,"star",b.yes("star")?"":"1");}));
+                        row.addView(check,dp(48),dp(48));
+                    }else row.addView(icon(tab==2?R.drawable.i_archive_restore:R.drawable.i_star,b.yes("star")?(dark()?0xffffcf6b:0xff965b00):sub,tab==2?t("还原","Restore"):(b.yes("star")?t("取消收藏","Unstar"):t("收藏","Star"))+" "+b.get("name"),()->{if(tab==2)recycle(b);else change(b,"star",b.yes("star")?"":"1");}));
                     gap(outer,10);return outer;
                 }
             };
@@ -291,14 +292,40 @@ public class Main extends UI {
         }
         batchBar=row(root,78);batchBar.setBackgroundColor(tile);pad(batchBar,6,0);
         LinearLayout quick=quickBar=row(root,78);quick.setBackgroundColor(tile);pad(quick,6,0);
-        fill(quick,tool(R.drawable.i_scan_text,t("提取文字","Read text"),accent,()->route(0)));
+        LocalTool quickTool=Offline.available(this)?LocalTool.TEXT:LocalTool.MATH;
+        fill(quick,tool(quickTool.icon,quickTool.label(),accent,()->route(quickTool.id)));
         fill(quick,tool(R.drawable.i_layout_grid,t("全部工具","All tools"),ink,this::tools));
         fill(quick,tool(R.drawable.i_settings_2,t("设置","Settings"),ink,this::settings));
         setSelecting(false);
     }
     void primary(LinearLayout row,int id,String s,int color,int fg,Runnable f){
-        LinearLayout a=fill(row,box(true));a.setGravity(17);press(a,color,21,f);
-        a.addView(pic(id,fg,25),dp(25),dp(25));gap(a,9);a.addView(txt(s,17,fg,true));
+        boolean scan=id==R.drawable.i_camera;
+        android.content.res.Configuration cfg=getResources().getConfiguration();
+        boolean compact=cfg.screenHeightDp<600;
+        LinearLayout card=box(true);row.addView(card,new LinearLayout.LayoutParams(0,W,scan?1.52f:1f));
+        card.setGravity(17);press(card,color,20,f);card.setContentDescription(s);
+        boolean art=scan&&!compact&&cfg.screenWidthDp>=360&&cfg.fontScale<=1.15f;
+        LinearLayout label=box(compact);label.setGravity(art?Gravity.START|Gravity.CENTER_VERTICAL:17);
+        if(art)pad(label,16,0);
+        fill(card,label);int iconSize=compact?22:28;
+        label.addView(pic(id,fg,iconSize),dp(iconSize),dp(iconSize));gap(label,compact?4:8);
+        TextView title=txt(s,18,fg,true);title.setMaxLines(1);
+        title.setAutoSizeTextTypeUniformWithConfiguration(12,18,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        label.addView(title,H,dp(30));
+        if(art)card.addView(new ScanArt(),dp(80),dp(88));
+    }
+    private final class ScanArt extends View {
+        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        ScanArt(){super(Main.this);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        protected void onDraw(Canvas c){
+            c.scale(getWidth()/80f,getHeight()/88f);
+            c.save();c.rotate(13,40,46);p.setColor(0x5576efd0);c.drawRoundRect(15,19,64,78,6,6,p);c.restore();
+            c.save();c.rotate(-8,38,45);p.setColor(0xffd6faee);c.drawRoundRect(8,10,57,74,6,6,p);
+            p.setColor(PINE);p.setStrokeWidth(3);p.setStrokeCap(Paint.Cap.ROUND);c.drawLine(18,24,33,24,p);
+            p.setColor(0xff7fc9b6);for(int y=33;y<66;y+=7)c.drawLine(18,y,y==61?32:46,y,p);
+            c.restore();p.setColor(0x66006451);c.drawRect(1,39,68,49,p);
+            p.setColor(MINT);c.drawLine(2,44,68,44,p);
+        }
     }
     // A ruled index card inside the four focus marks.
     class Paper extends View {
@@ -320,18 +347,17 @@ public class Main extends UI {
         String[] options=ocr?new String[]{t("中英文","Chinese & English"),t("仅英文","English only")}
                             :new String[]{t("简体中文","Simplified Chinese"),"English"};
         boolean active=ocr?Lang.englishOcr():Lang.english();
-        new AlertDialog.Builder(this).setTitle(ocr?t("本机识别语言","On-device OCR language"):t("界面语言","Language"))
-            .setSingleChoiceItems(options,active?1:0,(dialog,index)->{
-                dialog.dismiss();
+        select(ocr?t("本机识别语言","On-device OCR language"):t("界面语言","Language"),
+            options,active?1:0,index->{
                 if(active==(index==1))return;
                 ((Ink)getApplication()).languages(ocr?Lang.english():index==1,ocr?index==1:Lang.englishOcr());
                 if(screen==5)settings();else home();
                 if(ocr)toast(t("本机识别语言 · ","OCR language · ")+Lang.ocrLabel());
-            }).setNegativeButton(t("取消","Cancel"),null).show();
+            });
     }
     private void setting(LinearLayout list,int icon,String name,String value,Runnable open){
-        LinearLayout line=box(true);pad(line,8,10);line.setMinimumHeight(dp(64));press(line,0,12,open);
-        list.addView(line,W,H);line.addView(pic(icon,accent,24),dp(24),dp(24));gap(line,14);
+        LinearLayout line=box(true);pad(line,12,12);line.setMinimumHeight(dp(68));press(line,tile,16,open);gap(list,6);
+        list.addView(line,W,H);ImageView mark=pic(icon,accent,22);mark.setBackground(round(tint,12));pad(mark,9,9);line.addView(mark,dp(40),dp(40));gap(line,12);
         LinearLayout labels=box(false);line.addView(labels,new LinearLayout.LayoutParams(0,H,1));
         labels.addView(txt(name,16,ink,false),W,H);
         if(!value.isEmpty())labels.addView(txt(value,13,sub,false),W,H);
@@ -341,35 +367,81 @@ public class Main extends UI {
         screen=5;screen(dark());
         bar(t("设置","Settings"),this::home);
         ScrollView scroll=fill(root,new ScrollView(this));
-        LinearLayout list=box(false);pad(list,15,6);scroll.addView(list);
+        LinearLayout list=box(false);pad(list,16,8);scroll.addView(list);
         String[] themes={t("跟随系统","System"),t("浅色","Light"),t("深色","Dark")};
         section(list,t("显示与语言","Display and language")).setTextColor(accent);
         setting(list,R.drawable.i_palette,t("外观","Theme"),themes[theme],()->
-            new AlertDialog.Builder(this).setTitle(t("外观","Theme")).setSingleChoiceItems(themes,theme,(d,i)->{
-                d.dismiss();theme=i;getPreferences(0).edit().putInt("theme",i).apply();settings();
-            }).setNegativeButton(t("取消","Cancel"),null).show());
+            ChoiceSheet.show(this,t("外观","Theme"),ChoiceSheet.items(themes,R.drawable.i_palette,
+                R.drawable.i_sun,R.drawable.i_moon),theme,i->{
+                theme=i;getPreferences(0).edit().putInt("theme",i).apply();settings();
+            }));
         setting(list,R.drawable.i_languages,t("界面语言","App language"),t("简体中文","English"),()->languageSettings(false));
         section(list,t("识别与隐私","Recognition and privacy")).setTextColor(accent);
         if(Offline.available(this))setting(list,R.drawable.i_scan_text,t("本机识别语言","OCR language"),Lang.ocrLabel(),()->languageSettings(true));
-        setting(list,R.drawable.i_sparkles,t("AI 服务与密钥","AI service & key"),"",()->Cloud.settings(this));
         setting(list,R.drawable.i_shield_check,t("存储与隐私","Storage & privacy"),"",()->
-            new AlertDialog.Builder(this).setTitle(t("存储与隐私","Storage & privacy")).setMessage(t("扫描和编辑在本机完成。只有确认使用 AI 时，当前页才会发送至你配置的服务商。\n\n文档和原图保存在应用内，卸载前请导出重要资料。","Scanning and editing happen on this device. The current page is only sent to your AI provider after you confirm.\n\nDocuments and originals are stored in the app. Export important files before uninstalling."))
+            new AlertDialog.Builder(this).setTitle(t("存储与隐私","Storage & privacy")).setMessage(t("扫描、编辑和识别均在本机完成。仅点“检查更新”时联网查询 GitHub 版本，不上传文档。分享或导出前，请确认接收应用和保存位置。\n\n文档和原图保存在应用内，卸载前请导出重要资料。","Scanning, editing and recognition run on this device. Only a manual update check contacts GitHub. No documents are sent. Check the destination before sharing or exporting files.\n\nDocuments and originals are stored in the app. Export important files before uninstalling."))
                 .setPositiveButton(t("知道了","OK"),null).show());
         gap(list,16);
         setting(list,R.drawable.i_file_text,t("关于墨页","About InkScan"),versionLabel(),this::about);
     }
+    private String installedVersion(){
+        try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
+        catch(android.content.pm.PackageManager.NameNotFoundException ignored){return "1.1.9-test";}
+    }
     private String versionLabel(){
-        String version="1.1";
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
-        catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
-        return t("正式版 ","Release ")+version+"  ·  "+(Offline.available(this)?t("标准版","Standard"):t("精简版","Lite"));
+        return t("内测版 ","Test build ")+installedVersion()+"  ·  "+(Deep.available()?t("公式增强版","Formula"):Offline.available(this)?t("标准版","Standard"):t("精简版","Lite"));
     }
-    private void about(){
-        new AlertDialog.Builder(this).setTitle(t("墨页","InkScan")).setMessage(versionLabel()
-            +t("\n作者  ArkAsh\n\n扫描内核  墨页\n本机 OCR  ","\nAuthor  ArkAsh\n\nScanning engine  InkScan\nOn-device OCR  ")
-            + (Offline.available(this)?"Tesseract · Apache 2.0":t("精简版未安装","Not included in Lite")) + t("\n图标  Lucide · ISC / MIT\n二维码  ZXing · Apache 2.0\n\n许可文件随应用一并提供。","\nIcons  Lucide · ISC / MIT\nQR codes  ZXing · Apache 2.0\n\nLicense files are included with the app."))
-            .setPositiveButton(t("知道了","OK"),null).show();
+    private void browse(String url){
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
+        catch(ActivityNotFoundException|SecurityException ex){toast(t("无法打开浏览器，可先复制地址","Copy the link to open it in a browser later"));}
     }
+    private void address(LinearLayout list,String title,String url,String copy){
+        gap(list,12);
+        LinearLayout row=box(true);row.setBackground(round(bg,14));pad(row,6,4);list.addView(row,W,H);
+        LinearLayout link=box(false);pad(link,8,6);press(link,0,10,()->browse(url));
+        link.addView(txt(title,15,ink,true),W,H);
+        TextView value=txt(url,13,accent,false);value.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+        link.addView(value,W,H);
+        row.addView(link,new LinearLayout.LayoutParams(0,H,1));
+        row.addView(icon(R.drawable.i_copy,accent,copy,()->{
+            getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(title,url));
+            if(Build.VERSION.SDK_INT<33)toast(t("地址已复制","Link copied"));
+        }));
+    }
+    private void checkUpdate(){
+        String local=installedVersion();
+        String[] latest={null};
+        work(t("正在检查 GitHub 发布版本…","Checking GitHub releases…"),()->{
+            try{latest[0]=Updates.check();}
+            catch(IOException|RuntimeException e){throw new IOException(t("暂时无法检查更新。请稍后重试，或复制下载地址。","Could not check for updates. Retry later or copy the download link."));}
+        },()->{
+            boolean update=Updates.newer(latest[0],local);
+            AlertDialog.Builder result=new AlertDialog.Builder(this)
+                .setTitle(update?t("发现新版本","Update available"):t("暂无更新","No newer release"))
+                .setMessage(t("本机版本  ","Installed  ")+local+t("\nGitHub 最新正式版  ","\nLatest GitHub release  ")+latest[0]);
+            if(update)result.setPositiveButton(t("前往下载","View release"),(d,i)->browse(Updates.LATEST));
+            result.setNegativeButton(t("关闭","Close"),null).show();
+        });
+    }
+    void about(){
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout list=box(false);pad(list,20,10);scroll.addView(list);
+        list.addView(txt(versionLabel(),15,ink,true),W,H);
+        gap(list,12);
+        TextView check=action(t("检查更新","Check for updates"),bg==NIGHT?NIGHT:WHITE,this::checkUpdate);
+        surface(check,accent,14);list.addView(check,W,H);
+        gap(list,8);
+        list.addView(txt(t("仅在检查时连接 GitHub。地址可离线复制，点地址用浏览器打开。","Only checks GitHub on request. Copy links offline or tap to open in your browser."),13,sub,false),W,H);
+        address(list,t("GitHub 主页","GitHub profile"),Updates.PROFILE,t("复制主页地址","Copy profile link"));
+        address(list,t("安装包下载","Download APKs"),Updates.LATEST,t("复制下载地址","Copy download link"));
+        gap(list,16);
+        list.addView(txt(t("作者  ArkAsh\n扫描内核  墨页\n本机 OCR  ","Author  ArkAsh\nScanning engine  InkScan\nOn-device OCR  ")
+            +(Offline.available(this)?"Tesseract · Apache 2.0":t("精简版未安装","Not included in Lite"))
+            +t("\n图标  Lucide · ISC / MIT\n二维码  ZXing · Apache 2.0\n许可文件随应用一并提供。","\nIcons  Lucide · ISC / MIT\nQR codes  ZXing · Apache 2.0\nLicenses are included with the app."),13,sub,false),W,H);
+        new AlertDialog.Builder(this).setTitle(t("关于墨页","About InkScan")).setView(scroll)
+            .setPositiveButton(t("关闭","Close"),null).show();
+    }
+
     void change(Book b,String k,String v){
         b.meta.setProperty(k,v);try{b.save();}catch(Exception e){toast(t("保存失败","Could not save"));}
         if(current==b&&!b.yes("trash"))show(b,at);else home();
@@ -377,7 +449,8 @@ public class Main extends UI {
     void manage(Book b){
         if(b.yes("trash")){recycle(b);return;}
         choose(b.get("name"),new String[]{t("重命名","Rename"),t("编辑标签","Edit tag"),b.yes("star")?t("取消收藏","Unstar"):t("收藏","Starred"),
-                t("导出图片或 PDF","Export photos or PDF"),t("移到回收站","Move to trash")},i->{
+                t("导出图片或 PDF","Export photos or PDF"),t("移到回收站","Move to trash")},
+                new int[]{R.drawable.i_pencil_line,R.drawable.i_tag,R.drawable.i_star,R.drawable.i_file_output,R.drawable.i_trash_2},i->{
             if(i<2){String k=i==0?"name":"tag";prompt(i==0?t("文档名称","Document name"):t("文档标签","Document tag"),b.get(k),s->{if(i==1||!s.isEmpty())change(b,k,s);});}
             else if(i==2)change(b,"star",b.yes("star")?"":"1");
             else if(i==3){if(current!=b)show(b);if(current==b)exportMenu(at);}
@@ -385,7 +458,7 @@ public class Main extends UI {
         });
     }
     void recycle(Book b){
-        choose(b.get("name"),new String[]{t("还原文档","Restore document"),t("永久删除","Delete forever")},i->{
+        choose(b.get("name"),new String[]{t("还原文档","Restore document"),t("永久删除","Delete forever")},new int[]{R.drawable.i_archive_restore,R.drawable.i_trash_2},i->{
             if(i==0)change(b,"trash","");else confirmErase(Collections.singletonList(b));
         });
     }
@@ -409,7 +482,7 @@ public class Main extends UI {
                 });
             }).show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(
-            (getResources().getConfiguration().uiMode&48)==32?0xffff9994:0xffb22222);
+            Design.danger(bg==NIGHT));
     }
     private void batchPhotos(){
         if(!selecting||tab==2||selection.size()==0)return;
@@ -451,8 +524,11 @@ public class Main extends UI {
     }
     void tools(){
         screen=2;screen(current!=null||dark());
-        LinearLayout top=bar(t("工具","Tools"),this::onBackPressed);top.addView(icon(R.drawable.i_settings_2,ink,t("AI 设置","AI settings"),()->Cloud.settings(this)));
+        bar(t("工具","Tools"),this::onBackPressed);
         ScrollView scroll=fill(root,new ScrollView(this));LinearLayout grid=box(false);scroll.addView(grid);pad(grid,16,4);
+        android.content.res.Configuration cfg=getResources().getConfiguration();
+        int cols=Design.columns(cfg.screenWidthDp,cfg.fontScale),cell=Math.max(96,60+Math.round(34*cfg.fontScale));
+        LinearLayout r=null;
         LinearLayout scanHeader=row(grid,58);pad(scanHeader,6,0);
         fill(scanHeader,txt(t("扫描与处理","Scan & edit"),16,ink,true));
         LinearLayout cropAction=box(true);pad(cropAction,14,0);press(cropAction,tint,18,()->route(32));
@@ -461,38 +537,45 @@ public class Main extends UI {
         scanHeader.addView(cropAction,H,dp(48));
         int[] local={R.drawable.i_scan_line,R.drawable.i_image_plus,R.drawable.i_qr_code,R.drawable.i_signature,R.drawable.i_stamp,R.drawable.i_eraser,R.drawable.i_file_output,R.drawable.i_combine,R.drawable.i_wand_sparkles,R.drawable.i_eraser,R.drawable.i_layers,R.drawable.i_split};
         String[] labels={t("拍摄扫描","Scan"),t("导入文件","Import"),t("二维码","QR code"),t("电子签名","Signature"),t("加水印","Watermark"),t("去彩笔","No color"),t("转 PDF","PDF"),t("合并文档","Merge"),t("照片锐化","Sharpen"),t("局部擦除","Eraser"),t("批量增强","Enhance all"),t("拆分文档","Split file")};
-        for(int i=0;i<local.length;i+=4){LinearLayout r=row(grid,86);for(int j=i;j<i+4;j++){
+        for(int i=0;i<local.length;i+=cols){r=row(grid,cell);for(int j=i;j<i+cols;j++){
             if(j>=local.length){fill(r,new Space(this));continue;}
             int k=j;
             tile(r,local[j],labels[j],()->{
                 if(k==0)capture(current);else if(k==1)pick(current);
-                else if(k==2)choose(t("二维码","QR code"),new String[]{t("生成二维码","Create QR code"),t("识别图片中的二维码","Read QR code from image")},z->{if(z==0)Extras.qr(this);else route(16);});
+                else if(k==2)choose(t("二维码","QR code"),new String[]{t("生成二维码","Create QR code"),t("识别图片中的二维码","Read QR code from image")},new int[]{R.drawable.i_qr_code,R.drawable.i_scan},z->{if(z==0)Extras.qr(this);else route(16);});
                 else if(k==3)signatureMenu();else route(20+k);
             });}}
-        gap(grid,12);section(grid,t("排版与尺寸","Layout & size"));
-        LinearLayout r=null;
-        String[] formats=layout();
-        for(int i=0;i<formats.length;i++){if(i%4==0)r=row(grid,86);int k=i;tile(r,layoutIcons[i],formats[i],()->route(k<6?10+k:11+k));}
         gap(grid,12);section(grid,t("识别与转换","Recognition & conversion"));
         boolean offline=Offline.available(this);
-        String info=offline?t("标准版内置中英文印刷体识别。手写转录和复杂版面可选云端 AI。","Standard includes printed OCR. Cloud AI is optional for handwriting and complex layouts."):
-                t("精简版不含文字识别模型。除试卷手动擦除外，以下工具需配置云端 AI。","Lite needs cloud AI for recognition. Manual test cleanup works offline.");
+        String info=Deep.available()?t("支持整页识别，也可框选单条手写公式转为 LaTeX。","Read a page or select a handwritten formula for LaTeX."):
+                offline?t("可去除手写笔迹、识别印刷体或按大题整理试卷。","Remove handwriting, read printed text or group questions."):
+                t("可试读手写短公式，或在副本上去除手写笔迹。","Find short equations or erase answers on a copy.");
         TextView note=txt(info,13,sub,false);pad(note,6,6);grid.addView(note,W,H);
-        String[] tasks=ai();
-        int[] order={0,3,4,5,1,6,7,8};
-        for(int i=0;i<order.length;i++){
-            int k=order[i];
-            if(i%4==0)r=row(grid,86);
-            tile(r,aiIcons[k],tasks[k],()->route(k));
+        LocalTool[] tasks=LocalTool.menu(offline);
+        for(int i=0;i<tasks.length;i++){
+            LocalTool tool=tasks[i];
+            if(i%cols==0)r=row(grid,cell);
+            tile(r,tool.icon,tool.label(),()->route(tool.id));
         }
-        setting(grid,aiIcons[2],tasks[2],offline?t("需翻译应用或云端 AI","Translation app or cloud AI"):t("需云端 AI","Cloud AI required"),()->route(2));
-        setting(grid,R.drawable.i_settings_2,t("云端 AI","Cloud AI"),Cloud.ready(this)?t("已配置 · 上传前确认","Configured · Confirm uploads"):t("未配置 · 需个人密钥","Not configured · Key required"),()->Cloud.settings(this));
+        completeRow(r,tasks.length,cols);
+        gap(grid,12);section(grid,t("排版与尺寸","Layout & size"));
+        String[] formats=layout();
+        for(int i=0;i<formats.length;i++){if(i%cols==0)r=row(grid,cell);int k=i;tile(r,layoutIcons[i],formats[i],()->route(k<6?10+k:11+k));}
+        completeRow(r,formats.length,cols);
+    }
+    private void completeRow(LinearLayout r,int count,int cols){
+        for(int i=count%cols;i>0&&i<cols;i++){
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,W,1);
+            lp.setMargins(dp(3),dp(3),dp(3),dp(3));r.addView(new Space(this),lp);
+        }
     }
     void tile(LinearLayout r,int id,String s,Runnable f){
         LinearLayout t=fill(r,tool(id,s,ink,f));ImageView icon=(ImageView)t.getChildAt(0);icon.setColorFilter(accent);
-        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(45),dp(45)));icon.setBackground(round(tint,15));pad(icon,10,10);
+        LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)t.getLayoutParams();lp.setMargins(dp(3),dp(3),dp(3),dp(3));
+        surface(t,tile,16);icon.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));icon.setBackground(round(tint,12));pad(icon,8,8);
     }
     void route(int k){
+        if(k>=0&&k<9&&!LocalTool.supported(k,Offline.available(this)))return;
         if(current!=null){if(screen==2)show(current,at);act(k);return;}
         chooseBook(k);
     }
@@ -500,12 +583,16 @@ public class Main extends UI {
         load();ArrayList<Book> books=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
         names.add(t("拍摄新文档","Scan a new document"));names.add(t("导入图片或 PDF","Import photos or a PDF"));
         for(Book b:library)if(!b.yes("trash")){books.add(b);names.add(b.get("name")+"  ·  "+Lang.pages(b.ids.size()));}
-        choose(t("选取文档","Choose a document"),names.toArray(new String[0]),i->{
+        int[] icons=new int[names.size()];
+        Arrays.fill(icons,R.drawable.i_file_text);
+        icons[0]=R.drawable.i_camera;icons[1]=R.drawable.i_image_plus;
+        choose(t("选取文档","Choose a document"),names.toArray(new String[0]),icons,i->{
             if(i<2){if(i==0){afterAction=k;capture(null);}else pick(null,k);}
             else toolSource(books.get(i-2),k,0);
         });
     }
     private void toolSource(Book book,int k,int index){
+        if(k>=0&&k<9&&!LocalTool.supported(k,Offline.available(this))){show(book,index);return;}
         boolean single=(k>=0&&k<9)||k==13||k==16||k==17||k==18||k==23||k==24||k==25||k==28||k==29||k==32;
         if(!single||book.ids.size()==1){show(book,index);act(k);return;}
         ListView pages=new ListView(this);
@@ -537,7 +624,8 @@ public class Main extends UI {
         else if(k==32)edit(0,1);
         else if(k==30)choose(t("批量处理全部页面 · 另存副本","Process all pages and save a copy"),Capture.names(),i->copyPages(0,current.ids.size(),i));
         else if(k==31)choose(t("拆分文档 · 保留原件","Split file · Keep original"),new String[]{
-            t("按页码范围另存","Save a page range"),t("每页单独保存为文档","Create a document per page")},i->{
+            t("按页码范围另存","Save a page range"),t("每页单独保存为文档","Create a document per page")},
+            new int[]{R.drawable.i_layers,R.drawable.i_split},i->{
                 if(i==0)splitRange();else splitEach();
             });
         else if(k==23||k==24||k==25)edit(k==25?5:0,k==23?3:k==24?5:0);
@@ -587,14 +675,15 @@ public class Main extends UI {
         final String id=current.ids.get(at);
         final Book source=current;
         final int[] modes={1,7,8,3};
-        choose(t("从原图重新处理 · 另存副本","Reprocess original and save a copy"),new String[]{t("笔记净化 · 保留彩色标记","Clean notes · Preserve colored marks"),t("铅笔增强 · 加深浅色细线","Pencil · Darken faint strokes"),t("淡化透字 · 只建议用于深色字迹","Reduce bleed · Dark ink only"),t("去横线 · 请核对公式","Remove lines · Check formulas")},i->{
+        choose(t("从原图重新处理 · 另存副本","Reprocess original and save a copy"),new String[]{t("笔记净化 · 保留彩色标记","Clean notes · Preserve colored marks"),t("铅笔增强 · 加深浅色细线","Pencil · Darken faint strokes"),t("淡化透字 · 只建议用于深色字迹","Reduce bleed · Dark ink only"),t("去横线 · 请核对公式","Remove lines · Check formulas")},
+                new int[]{R.drawable.i_wand_sparkles,R.drawable.i_pencil_line,R.drawable.i_layers,R.drawable.i_eraser},i->{
             new AlertDialog.Builder(this).setTitle(t("使用未编辑的原图？","Use the unedited original?")).setMessage(t("将重新检测边缘，不继承此前的遮挡、签名、水印和编辑。原文档不会被修改。","Edges will be detected again. The copy will exclude covers, signatures, watermarks and other edits. The current document will stay unchanged."))
                 .setNegativeButton(t("取消","Cancel"),null).setPositiveButton(t("生成副本","Make copy"),(d,k)->{
                     int mode=modes[i];Book out=Book.fresh(this);
                     out.meta.setProperty("name",source.get("name")+" · "+Capture.names()[mode]);
                     work(t("正在重新识别纸张与笔迹","Detecting paper and ink…"),()->{
                         File raw=source.original(id);Bitmap b=Imaging.readScan(raw);
-                        try{out.addScan(b,Imaging.align(b,new ScanPlan(Book.find(b,source.quad(id)),mode)),raw,-1);}finally{b.recycle();}
+                        try{out.addScan(b,Imaging.align(b,ScanPlan.automatic(Book.find(b),mode)),raw,-1);}finally{b.recycle();}
                     },()->show(out));
                 }).show();
         });
@@ -635,7 +724,7 @@ public class Main extends UI {
     }
     void pick(Book b){pick(b,-1);}
     void pick(Book b,int action){
-        choose(t("导入方式","How to import"),new String[]{t("保留全图或 PDF 页面","Keep full images or PDF pages"),t("自动找边并裁剪图片","Detect and crop image borders"),t("自动裁剪并净化笔记","Auto crop and clean up notes")},k->{
+        ChoiceSheet.show(this,t("导入方式","How to import"),ChoiceSheet.imports(),-1,k->{
             afterAction=action;crop=k!=0;pending=b==null?Book.fresh(this):b;
             Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/*","application/pdf"}).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
             startActivityForResult(in,k==2?3:2);
@@ -663,7 +752,7 @@ public class Main extends UI {
             return;
         }
         if(signature!=null&&signature.result(req,res,data))return;
-        if(Cloud.result(this,req,res,data))return;
+        if(Transcription.result(this,req,res,data))return;
         if(req==1&&pending!=null){
             Book b=new Book(pending.dir);
             if(res==RESULT_OK&&data!=null&&data.hasExtra("position")){
@@ -729,11 +818,11 @@ public class Main extends UI {
         });
         list.setOnItemClickListener((parent,v,i,id)->{at=i;zoom(false);});
         list.setOnItemLongClickListener((parent,v,i,id)->{pageMenu(i,false);return true;});
-        LinearLayout info=row(root,42);pad(info,12,0);pageNum=action("",MINT,this::organize);info.addView(pageNum);
+        LinearLayout info=row(root,60);pad(info,12,6);pageNum=action("",MINT,this::organize);info.addView(pageNum);
         TextView l=txt(b.get("tag").isEmpty()?t("＋ 标签","+ Tag"):b.get("tag"),13,sub,false);single(l);l.setGravity(Gravity.CENTER);pad(l,4,0);
         press(l,0,14,()->prompt(t("文档标签","Document tag"),b.get("tag"),s->change(b,"tag",s)));fill(info,l);
         info.addView(action(t("原图","Original"),ink,()->zoom(true)));
-        info.addView(action(t("导出","Export"),MINT,()->exportMenu(at)));
+        TextView export=action(t("导出","Export"),NIGHT,()->exportMenu(at));surface(export,MINT,16);info.addView(export);
         list.setSelection(at);pageNum.setText((at+1)+" / "+b.ids.size());
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScrollStateChanged(AbsListView v,int s){}
@@ -743,9 +832,10 @@ public class Main extends UI {
             }
         });
         LinearLayout foot=row(root,77);pad(foot,6,0);foot.setBackgroundColor(tile);
-        fill(foot,tool(R.drawable.i_plus,t("添加","Add"),ink,()->choose(t("添加页面","Add pages"),new String[]{t("继续拍摄","Scan more"),t("导入图片或 PDF","Import photos or a PDF"),t("合并其他文档","Merge another document")},i->{if(i==0)capture(b);else if(i==1)pick(b);else merge();})));
+        fill(foot,tool(R.drawable.i_plus,t("添加","Add"),ink,()->choose(t("添加页面","Add pages"),new String[]{t("继续拍摄","Scan more"),t("导入图片或 PDF","Import photos or a PDF"),t("合并其他文档","Merge another document")},
+                new int[]{R.drawable.i_camera,R.drawable.i_image_plus,R.drawable.i_combine},i->{if(i==0)capture(b);else if(i==1)pick(b);else merge();})));
         fill(foot,tool(R.drawable.i_square_pen,t("编辑","Edit"),ink,()->edit(0,0)));
-        fill(foot,tool(R.drawable.i_scan_text,t("识别","Recognize"),MINT,()->{File selected=page();choose(t("识别第 ","Recognize page ")+(at+1)+t(" 页",""),ai(),k->act(k,selected));}));
+        fill(foot,tool(R.drawable.i_scan_text,t("识别","Recognize"),MINT,this::recognizePage));
         fill(foot,tool(R.drawable.i_share_2,t("分享","Share"),ink,this::share));
         fill(foot,tool(R.drawable.i_layout_grid,t("工具","Tools"),ink,this::tools));
     }
@@ -755,15 +845,27 @@ public class Main extends UI {
             return size[0]+" × "+size[1]+" px";
         }catch(IOException e){return "";}
     }
+    void recognizePage(){
+        File selected=page();
+        LocalTool[] tasks=LocalTool.menu(Offline.available(this));
+        ChoiceSheet.Item[] rows=new ChoiceSheet.Item[tasks.length];
+        for(int i=0;i<tasks.length;i++)rows[i]=new ChoiceSheet.Item(tasks[i].icon,tasks[i].label());
+        ChoiceSheet.show(this,t("识别第 ","Recognize page ")+(at+1)+t(" 页",""),rows,-1,i->act(tasks[i].id,selected));
+    }
     private void exportMenu(int index){
         String[] options={t("保存当前页到相册","Save page to Photos"),t("保存全部页面到相册","Save all pages to Photos"),
                 t("整份文档转 PDF","Entire document to PDF"),t("当前页转 PDF","Current page to PDF"),
                 t("高清 JPG · 原尺寸","Full-size JPG"),t("当前页转 Word","Current page to Word"),
                 t("当前页转 Excel","Current page to Excel"),t("生成压缩副本","Create compressed copy")};
-        int[] choices=current.ids.size()==1?new int[]{0,2,4,5,6,7}:new int[]{0,1,2,3,4,5,6,7};
+        int[] choices=LocalTool.exports(Offline.available(this),current.ids.size()==1);
+        int[] symbols={R.drawable.i_image,R.drawable.i_images,R.drawable.i_files,R.drawable.i_file_output,
+                R.drawable.i_file_image,R.drawable.i_file_text,R.drawable.i_file_spreadsheet,R.drawable.i_minimize};
         String[] labels=new String[choices.length];
-        for(int i=0;i<labels.length;i++)labels[i]=options[choices[i]];
-        choose(t("导出 · 第 ","Export · Page ")+(index+1)+t(" 页","")+"  ·  "+scanDimensions(index),labels,i->{
+        int[] icons=new int[choices.length];
+        for(int i=0;i<labels.length;i++){
+            labels[i]=options[choices[i]];icons[i]=symbols[choices[i]];
+        }
+        choose(t("导出 · 第 ","Export · Page ")+(index+1)+t(" 页","")+"  ·  "+scanDimensions(index),labels,icons,i->{
             switch(choices[i]){
                 case 0:savePhotos(index,false);break;
                 case 1:savePhotos(Gallery.ALL,false);break;
@@ -778,13 +880,15 @@ public class Main extends UI {
     private void pageMenu(int index,boolean original){
         String title=t("第 ","Page ")+(index+1)+t(" 页","");
         if(original){
-            choose(title,new String[]{t("保存原图到相册","Save original to Photos"),t("保存扫描成片到相册","Save scan to Photos"),t("查看扫描成片","View scan")},k->{
+            choose(title,new String[]{t("保存原图到相册","Save original to Photos"),t("保存扫描成片到相册","Save scan to Photos"),t("查看扫描成片","View scan")},
+                new int[]{R.drawable.i_image,R.drawable.i_file_image,R.drawable.i_scan_eye},k->{
                 if(k<2)savePhotos(index,k==0);else{at=index;zoom(false);}
             });
             return;
         }
         choose(title,new String[]{t("保存照片到相册","Save photo to Photos"),t("此页转 PDF","Save this page as PDF"),
-                t("查看原图","View original"),t("更多导出选项","More export options")},k->{
+                t("查看原图","View original"),t("更多导出选项","More export options")},
+                new int[]{R.drawable.i_image,R.drawable.i_file_output,R.drawable.i_scan_eye,R.drawable.i_ellipsis},k->{
             if(k==0)savePhotos(index,false);
             else if(k==1)exportPdf(index);
             else if(k==2){at=index;zoom(true);}
@@ -835,7 +939,10 @@ public class Main extends UI {
         savePhotos(id.isEmpty()?Gallery.ALL:current.ids.indexOf(id),saveOriginal);
     }
     private void exportPdf(int index){
-        if(Offline.available(this))choose(t("PDF 类型","PDF type"),new String[]{t("高清图像 · 快速导出","High-quality images · Fast export"),t("可搜索 PDF · ","Searchable PDF · ")+Lang.ocrLabel()},i->saveFile(index,true,i==1));
+        if(Offline.available(this))ChoiceSheet.show(this,t("PDF 类型","PDF type"),new ChoiceSheet.Item[]{
+                new ChoiceSheet.Item(R.drawable.i_file_image,t("高清图像","High-quality images"),t("快速导出扫描页面","Export scans quickly")),
+                new ChoiceSheet.Item(R.drawable.i_scan_search,t("可搜索 PDF","Searchable PDF"),Lang.ocrLabel())
+            },-1,i->saveFile(index,true,i==1));
         else saveFile(index,true,false);
     }
     private void saveFile(int index,boolean pdf,boolean searchable){

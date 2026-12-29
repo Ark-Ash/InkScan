@@ -3,7 +3,7 @@ package ink.scan;
 import android.graphics.*;
 import android.view.*;
 
-final class PageZoom extends View {
+class PageZoom extends View {
     boolean boundary,grid;
     float fineRotation;
     private final Paint guide=new Paint(Paint.ANTI_ALIAS_FLAG);

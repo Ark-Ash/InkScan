@@ -22,9 +22,10 @@ final class Recognition {
         Arrays.sort(sizes);
         int h=sizes[sizes.length/2];
         List<List<Word>> rows=new ArrayList<>();
+        // A tall first glyph should not split the rest of a sloping row.
         List<Word> row=null;
         for(Word w:words){
-            if(row==null || w.y-row.get(0).y>h*.65){
+            if(row==null || w.y-row.get(row.size()/2).y>h*.65 || w.y-row.get(0).y>h){
                 row=new ArrayList<>();rows.add(row);
             }
             row.add(w);
@@ -101,13 +102,16 @@ final class Recognition {
         return String.join("\n",lines);
     }
     static String math(String s){
-        return matching(s,Pattern.compile("[=≠≈≤≥∫√∑π∞±÷×∂]|[a-zA-Z0-9][+^*/][a-zA-Z0-9(]|(?:sin|cos|tan|log|lim)\\("));
+        return matching(s,Pattern.compile("[=＝≠≈≤≥∫∬∮√∑∏π∞±÷×∂∇→↦]|[ΓΔΦΨΩ]\\(|[a-zA-Z0-9)][·⋅−][a-zA-Z0-9(Γ]|[a-zA-Z0-9)]![=+\\-*/]|[a-zA-Z0-9][+^*/][a-zA-Z0-9(]|(?:sin|cos|tan|log|lim|ln|exp|sqrt)\\("));
     }
     static String invoice(String s){
         return matching(s,Pattern.compile("(?i)(?:\u53d1\u7968|\u4ee3\u7801|\u53f7\u7801|\u7a0e|\u5408\u8ba1|\u603b\u8ba1|\u91d1\u989d|\u65e5\u671f|\u8d2d\u4e70|\u9500\u552e|\u5355\u4ef7|\u540d\u79f0|invoice|receipt|vat|tax|amount|total|date|price|buyer|seller|[¥￥$]|\\d+\\.\\d{2}\\b|\\d{4}[-/]\\d{1,2}[-/]\\d{1,2})"));
     }
     static String[] questions(String text){
-        Matcher m=Pattern.compile("(?m)^[ \\t]*(?:[0-9]{1,3}[.、)）．](?![0-9])|[（(][0-9]{1,3}[）)]|Q\\d+\\b)").matcher(text);
+        // Prefer section headings over repeated sub-question numbering.
+        Matcher headings=Pattern.compile("(?m)^[ \\t]*[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]{1,3}[、．.](?![0-9])").matcher(text);
+        boolean sections=headings.find()&&headings.find();
+        Matcher m=sections?headings.reset():Pattern.compile("(?m)^[ \\t]*(?:[0-9]{1,3}[.、)）．](?![0-9])|[（(][0-9]{1,3}[）)]|Q\\d+\\b)").matcher(text);
         int start=-1;
         List<String> list=new ArrayList<>();
         while(m.find()){

@@ -7,8 +7,11 @@ import java.util.Arrays;
 final class PageFit {
     static final PageFit NONE=new PageFit(0,0,null);
     final double top,bottom; // rule directions in degrees at the top and bottom
-    private final float[][] edges; // left, top, right, bottom
-    private PageFit(double t,double b,float[][] e){top=t;bottom=b;edges=e;}
+    private final float[][] edges,finished; // left, top, right, bottom
+    private final float[] margins;
+    final float[][] lines;
+    private PageFit(double t,double b,float[][] e){this(t,b,e,new float[4],e,null);}
+    private PageFit(double t,double b,float[][] e,float[] m,float[][] f,float[][] rules){lines=rules;finished=f;top=t;bottom=b;edges=e;margins=m;}
 
     static PageFit analyze(int[] p,int w,int h){
         if(w<160||h<160)return NONE;
@@ -24,7 +27,32 @@ final class PageFit {
         float[][] edges={edge(gray,0,w,1,h,w),edge(gray,0,1,w,w,h),
             edge(gray,w-1,w,-1,h,w),edge(gray,(h-1)*w,1,-w,w,h)};
         double[] angles=ruled(p,gray,w,h);
-        return new PageFit(angles[0],angles[1],edges);
+        float[] m={safeMargin(edges[0],gray,0,w,1,h,w),safeMargin(edges[1],gray,0,1,w,w,h),
+            safeMargin(edges[2],gray,w-1,w,-1,h,w),safeMargin(edges[3],gray,(h-1)*w,1,-w,w,h)};
+        float[][] mask=Pixels.illustrated(p,w,h)?edges:PageFinish.refine(p,gray,w,h,edges);
+        return new PageFit(angles[0],angles[1],edges,m,mask,mask==edges?null:PageFinish.rulings(p,w,h,mask));
+    }
+
+    // The desk may touch only one corner. In that case the contour is
+    // still useful, but a rectangular trim would also cut the opposite end.
+    private static float safeMargin(float[] band,int[] gray,int start,int along,int inward,int n,int size){
+        float[] sorted=band.clone();Arrays.sort(sorted);
+        float margin=sorted[sorted.length-3];
+        if(margin==0)return 0;
+        int depth=Math.round(margin*size),marks=0;
+        for(int i=n/25;i<n-n/25;i++){
+            int j=i*band.length/n;
+            if(band[j]>0||band[j-1]>0||band[j+1]>0)continue;
+            int p=start+i*along;
+            for(int d=0;d<=depth+1;d++,p+=inward){
+                int light=Math.max(gray[p+2*inward],Math.max(gray[p-2*along],gray[p+2*along]));
+                if(light-gray[p]>=23&&light>=85){
+                    if(++marks>=2)return 0;
+                    break;
+                }
+            }
+        }
+        return margin;
     }
 
     // Follow an outside strip only if it touches the border, runs for
@@ -47,7 +75,9 @@ final class PageFit {
                 for(int d=first+1;d<=depth;d++){
                     int u=i+inward*d;
                     if(y[u]>=cutoff&&y[u+inward]>=cutoff&&y[u+2*inward]>=cutoff){
-                        if(y[i+first*inward]+27<=paper&&(first==0||d-first>=3)){
+                        // A smooth lighting ramp is not the edge of the sheet.
+                        int before=i+Math.max(first,d-2)*inward;
+                        if(y[i+first*inward]+27<=paper&&y[u+inward]-y[before]>=18&&(first==0||d-first>=3)){
                             if(first==0)touching++;
                             hits++;best=Math.max(best,d);
                         }
@@ -56,12 +86,12 @@ final class PageFit {
                 }
             }
             // Negative marks provisional runs behind a reflection.
-            if(hits*2>=to-from)raw[k]=(touching>0?1:-1)*(best+1f)/size;
+            if(hits*3>=2*(to-from))raw[k]=(touching*2>=to-from?1:-1)*(best+1f)/size;
         }
         for(int i=0;i<bins;i++)if(raw[i]<0){
             int j=i;
             while(j<bins&&raw[j]<0)j++;
-            boolean connected=i>0&&raw[i-1]>0||j<bins&&raw[j]>0;
+            boolean connected=j-i<=16&&(i>0&&raw[i-1]>0||j<bins&&raw[j]>0);
             for(int k=i;k<j;k++)raw[k]=connected?-raw[k]:0;
             i=j-1;
         }
@@ -72,6 +102,15 @@ final class PageFit {
                 rim[i]=raw[i];
                 if(i>0&&i+1<bins&&raw[i]==0)rim[i]=Math.min(raw[i-1],raw[i+1]);
             }
+        }
+        // A printed character can touch a border. Require a continuous
+        // strip before clipping, even with a strong local response.
+        for(int i=0;i<bins;){
+            if(rim[i]==0){i++;continue;}
+            int j=i+1;
+            while(j<bins&&rim[j]>0)j++;
+            if(j-i<14)Arrays.fill(rim,i,j,0);
+            i=j;
         }
         // Two adjacent desk strips can obscure the paper plateau at a
         // corner. Continue only a supported boundary through that gap.
@@ -174,6 +213,8 @@ final class PageFit {
         return new double[]{start,start+drift};
     }
 
+    boolean hasCompletion(){return finished!=edges;}
+
     Map map(int w,int h,int angle,boolean smart,float[] trim){
         return new Map(w,h,angle,smart,trim);
     }
@@ -192,16 +233,14 @@ final class PageFit {
             double turn=Math.toRadians(angle*.1);
             sin=Math.sin(turn);cos=Math.cos(turn);
             drift=Math.max(-.15,Math.min(.15,(Math.tan(Math.toRadians(bottom))-Math.tan(Math.toRadians(top)))*w/h));
-            float[] margin=new float[4];
-            if(edges!=null&&smart)for(int i=0;i<4;i++){
-                float[] samples=edges[i].clone();Arrays.sort(samples);
-                margin[i]=samples[samples.length-3];
-            }
+            float[] margin=smart?margins:new float[4];
             float[] box=quad(margin[0],margin[1],1-margin[2],1-margin[3]);
             // Keep the paper corners when requested. In smart mode cap
             // the extra trim caused by roll: an inscribed rectangle can
             // otherwise cut through a page number close to the corner.
-            boolean inner=smart&&Math.min(w,h)>Math.max(w,h)*.3;
+            // Automatic leveling must not trim the high and low ends of
+            // the first or last line on pages with no spare margin.
+            boolean inner=smart&&angle!=0&&Math.min(w,h)>Math.max(w,h)*.3;
             double x0=inner?Math.max(box[0],box[6]):Math.min(box[0],box[6]);
             double y0=inner?Math.max(box[1],box[3]):Math.min(box[1],box[3]);
             double x1=inner?Math.min(box[2],box[4]):Math.max(box[2],box[4]);
@@ -216,7 +255,7 @@ final class PageFit {
             width=Math.max(1,(int)Math.round((x1-x0)*(trim[2]-trim[0])));
             height=Math.max(1,(int)Math.round((y1-y0)*(trim[5]-trim[1])));
             dst=quad(0,0,1,1);
-            outline=edges==null?dst:contour();
+            outline=edges==null?dst:contour(smart?finished:edges);
         }
         float[] point(double u,double v){
             double x=(u-.5)*w,y=(v-.5)*h-tilt*x,den=1+drift*(u-.5);
@@ -229,7 +268,7 @@ final class PageFit {
             }
             return q;
         }
-        private float[] contour(){
+        private float[] contour(float[][] edges){
             int n=edges[0].length;
             float[] points=new float[8*(n+1)];
             for(int side=0;side<4;side++)for(int i=0;i<=n;i++){

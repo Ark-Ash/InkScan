@@ -132,7 +132,7 @@ class Book {
             }else{
                 Bitmap b=Imaging.readScan(tmp);
                 try{
-                    if(crop)addScan(b,Imaging.align(b,new ScanPlan(find(b),mode)),tmp,-1);
+                    if(crop)addScan(b,Imaging.align(b,ScanPlan.automatic(find(b),mode)),tmp,-1);
                     else add(b,null,mode,tmp);
                 }finally{b.recycle();}
             }

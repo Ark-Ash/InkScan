@@ -20,7 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class Edit extends Activity {
-    private static final int BG = 0xff101b1b, PANEL = 0xff1c2b2a, MINT = 0xff65e6bf;
+    private static final int BG = Design.NIGHT, PANEL = Design.PANEL, MINT = Design.MINT;
     private static final int FILTER = 0, CROP = 1, LEVELS = 2, PEN = 3, ROTATE = 4, WATER = 5;
     private static final float[] FULL = {0,0,1,0,1,1,0,1};
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -65,6 +65,7 @@ public final class Edit extends Activity {
     private void toast(String message) { Toast.makeText(this,message,Toast.LENGTH_SHORT).show(); }
 
     @Override protected void onCreate(Bundle state) {
+        setTheme(R.style.InkDark);
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -90,9 +91,11 @@ public final class Edit extends Activity {
         cancel.setOnClickListener(v -> finish());
         header.addView(cancel,dp(60),-1);
         fill(header,label(t("编辑页面","Edit page"),Color.WHITE,17));
-        saveButton = label(t("保存","Save"),MINT,16);
+        saveButton = label(t("保存","Save"),BG,16);
+        GradientDrawable solid=new GradientDrawable();solid.setColor(MINT);solid.setCornerRadius(dp(16));
+        saveButton.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44006451),solid,null));
         saveButton.setOnClickListener(v -> save());
-        header.addView(saveButton,dp(60),-1);
+        header.addView(saveButton,dp(72),dp(48));header.setPadding(0,0,dp(12),0);
         body.addView(header,-1,dp(56));
 
         board = new Board();
@@ -188,6 +191,10 @@ public final class Edit extends Activity {
             item.setMaxLines(1);
             item.setAutoSizeTextTypeUniformWithConfiguration(10,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             box.addView(item,-1,dp(26));
+            box.setSelected(tool==i);box.setContentDescription(names[i]);
+            GradientDrawable bg=new GradientDrawable();
+            bg.setColor(tool==i?0xff16443d:PANEL);bg.setCornerRadius(dp(14));
+            box.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x4455cbb0),bg,null));
             box.setOnClickListener(v -> choose(index));
             fill(tools,box);
         }
@@ -253,10 +260,10 @@ public final class Edit extends Activity {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(20));
         bg.setColor(selected ? MINT : PANEL);
-        t.setBackground(bg);
+        t.setSelected(selected);t.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x4455cbb0),bg,null));
         t.setPadding(dp(13),0,dp(13),0);
         t.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2,dp(40));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2,dp(48));
         lp.setMargins(dp(3),0,dp(3),0);
         bar.addView(t,lp);
     }

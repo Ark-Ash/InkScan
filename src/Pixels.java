@@ -22,7 +22,9 @@ final class Pixels {
         // otherwise turn the panel and the bezel into blocks of colored noise.
         boolean notes = mode == 1 || mode == 2 || mode == 3 || mode == 7 || mode == 8;
         int scene = mode==1 || mode==4 || mode==6 ? scene(p,w,h) : 0;
-        if(mode==1 && scene<0){mode=6;notes=false;}
+        if(mode==1 && (scene<0||illustrated(p,w,h))){
+            mode=6;notes=false;scene=0;
+        }
         if (notes || mode == 5 || scene>0)
             whiten(p,w,h);
         if(mode==6){
@@ -77,6 +79,26 @@ final class Pixels {
     // neutral stock with a substantial illumination gradient. Keep ordinary
     // photos and small selections on the original color/sharpen path.
     static boolean display(int[] p,int w,int h){return scene(p,w,h)<0;}
+    // Sample interior tiles. Look for a photo with varied dark colours or
+    // a substantial two-colour print band. Ignore warm casts and isolated ink.
+    static boolean illustrated(int[] p,int w,int h){
+        if(Math.min(w,h)<240)return false;
+        int photos=0,panels=0,rows=0;
+        for(int row=1;row<19;row++)for(int col=1;col<15;col++){
+            int dark=0,cool=0,sum=0,squares=0;
+            for(int j=0;j<10;j++)for(int i=0;i<10;i++){
+                int c=p[((row*20+2*j+1)*h/400)*w+(col*20+2*i+1)*w/320];
+                int r=c>>16&255,g=c>>8&255,b=c&255;
+                if(light(c)<118)dark++;
+                if(b-r>34&&g-r>28)cool++;
+                int tone=r-b;sum+=tone;squares+=tone*tone;
+            }
+            if(dark>=35&&100*squares-sum*sum>10000*13*13){photos++;rows|=1<<row;}
+            if(cool>=45)panels++;
+        }
+        return (photos>=6&&Integer.bitCount(rows)>=3)||panels>=3;
+    }
+
     private static int scene(int[] p,int w,int h){
         if(Math.min(w,h)<64)return 0;
         int dark=0,light=0,mid=0,neutral=0,shade=0,rim=0,outer=0,center=0;
@@ -106,8 +128,10 @@ final class Pixels {
         for (int j = 0; j < rows; j++) for (int i = 0; i < cols; i++) {
             Arrays.fill(hist, 0);
             int count = 0, cx = Math.min(i*step, w-1), cy = Math.min(j*step, h-1);
+            boolean margin=cols>=36&&(i<cols/10||i>=cols-cols/10);
+            int reach=margin&&(cx==0||cx==w-1)?Math.max(3,step/4):step;
             for (int y = Math.max(cy-step,0); y < Math.min(h,cy+step); y += 2)
-                for (int x = Math.max(cx-step,0); x < Math.min(w,cx+step); x += 2) {
+                for (int x = Math.max(cx-reach,0); x < Math.min(w,cx+reach); x += 2) {
                     int c = p[y*w+x];
                     hist[c>>16&255]++;
                     hist[256+(c>>8&255)]++;
@@ -116,11 +140,24 @@ final class Pixels {
                 }
             for (int k = 0; k < 3; k++) {
                 int v = 255, need = count / 3;
-                while (v > 36 && (need -= hist[k*256+v]) >= 0) v--;
+                while (v > (margin?18:36) && (need -= hist[k*256+v]) >= 0) v--;
                 grid[(j*cols+i)*3+k] = (255 * 256 + v/2) / v;
             }
         }
+        int[] local=grid.clone();
         protectColor(grid);
+        // In a binding shadow the paper can be several stops darker. A
+        // yellow cast there is amplified by the highlighter safeguard.
+        // Restore the local per-channel white point only on shaded margins.
+        for(int i=0;i<cols;i++)if(i<cols/11||i>=cols-cols/11){
+            for(int j=0;j<rows;j++){
+                int k=(j*cols+i)*3;
+                int r=local[k],g=local[k+1],b=local[k+2];
+                if(r<370||g<370||b<370||b>g*2||r>g*1.3||g>r*1.3)continue;
+                int weight=Math.min(64,Math.min(r,g)-370);
+                for(int c=0;c<3;c++)grid[k+c]+=(local[k+c]-grid[k+c])*weight/64;
+            }
+        }
         int[] gain = new int[cols*3];
         for (int y = 0; y < h; y++) {
             int row = y / step * gain.length, dy = y % step;
@@ -207,6 +244,14 @@ final class Pixels {
         int step=Math.max(16,Math.min(w,h)/26),cols=(w-1)/step+2;
         int[] grid=localTones(p,w,h,step,cols),curve=new int[2*cols];
         int[] prev=new int[w],older=new int[w],row=new int[w],red=new int[w];
+        // Require a dark foreground population. On a page of only faint
+        // pencil there is no reliable basis for separating two ink layers.
+        int deep=0,sampled=0;
+        for(int i=w*(h/16);i<p.length-w*(h/16);i+=17){
+            if(light(p[i])<136)deep++;
+            sampled++;
+        }
+        boolean mixed=deep*160>sampled&&Math.min(w,h)>=256;
         int ruleDepth=Math.max(2,Math.min(w,h)/240);
         for(int y=0;y<h;y++){
             int start=y*w;
@@ -248,6 +293,12 @@ final class Pixels {
                 if(d<52&&span<22&&peak<11){
                     int fade=Math.min(16,52-d);
                     dark-=fade*(11-Math.max(0,peak))/11;
+                }
+                // Reversed writing is usually low contrast with soft edges.
+                // Keep chromatic marks, narrow peaks and shoulders of dark ink.
+                if(mixed&&span<16&&d<78&&peak<24&&peak*3<d*2&&shoulder<10){
+                    int fade=Math.min(32,Math.min(78-d,(24-Math.max(0,peak))*2));
+                    dark-=Math.max(0,dark)*fade/32;
                 }
                 // Increase contrast across an existing edge, keeping the
                 // light side of a soft stroke from swelling into the paper.
@@ -383,8 +434,27 @@ final class Pixels {
                 int c=row[x], lum=light(c), darkness=255-lum;
                 int response;
                 if (mode==8) {
-                    // Thin paper and soft graphite can look alike. Reserve this for dark ink.
-                    response=clip((darkness-37)*8/5);
+                    // A narrow stroke has brighter paper on opposing sides.
+                    // Preserve these peaks and colored ink in the stronger
+                    // bleed filter, while damping broad, diffuse gray detail.
+                    int r=c>>16&255,g=c>>8&255,b=c&255;
+                    int chroma=Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b));
+                    int ridge=0;
+                    if(x>0&&x+1<w&&y>0&&y+1<h){
+                        int across=Math.min(light(row[x-1]),light(row[x+1]));
+                        int down=Math.min(light(prev[x]),light(p[start+w+x]));
+                        ridge=Math.max(0,Math.max(across,down)-lum);
+                    }
+                    // A two- or three-pixel pencil stroke can have a flat
+                    // centre. Preserve it only with contrast on both sides.
+                    if(x>=2&&x+2<w&&darkness>=25){
+                        int across=Math.min(light(row[x-2]),light(row[x+2]))-lum;
+                        if(across>=30)ridge=Math.max(ridge,across);
+                    }
+                    int support=Math.max(Math.min(32,Math.max(0,chroma-12)*2),Math.min(32,ridge));
+                    int floor=37+Math.min(20,Math.max(0,100-darkness)/2);
+                    floor-=(floor-6)*support/32;
+                    response=clip((darkness-floor)*8/5);
                 } else {
                     int edge=0;
                     if (x>0 && x<w-1 && y>0 && y<h-1) {
@@ -466,11 +536,71 @@ final class Pixels {
         }
     }
 
-    // Follow ridges across short vertical strips. An isolated horizontal stroke
-    // (e.g. a fraction bar) lacks support across the rest of the page.
+    private static int redness(int c){
+        return (c>>16&255)-Math.max(c>>8&255,c&255);
+    }
+
+    // Red stationery is often substantially darker than blue/gray guides.
+    // Track long ridges across the page, then require a family of parallel
+    // lines. A single underline or red fraction must survive.
+    private static void removeRedRules(int[] p,int w,int h,int gap){
+        if(w<240||h<200)return;
+        int step=Math.max(12,w/44),cols=(w+step-1)/step;
+        int drift=Math.max(2,step/12),jump=gap*w;
+        int[] left=new int[cols*h],next=new int[h],right=new int[h],after=new int[h];
+        int[] rows=new int[h];
+        for(int k=0;k<cols;k++){
+            int x0=k*step,end=Math.min(w,x0+step);
+            for(int y=gap;y<h-gap;y++){
+                int hits=0;
+                for(int i=y*w+x0;i<y*w+end;i++)
+                    if(redness(p[i])>=15&&light(p[i])<244&&
+                       (redness(p[i-jump])<12||redness(p[i+jump])<12))hits++;
+                if(hits*6<step)continue;
+                int n=k>0?nearby(left,(k-1)*h,y,h,drift):0;
+                if(k>1)n=Math.max(n,nearby(left,(k-2)*h,y,h,drift*2));
+                left[k*h+y]=n+1;
+            }
+        }
+        for(int k=cols-1;k>=0;k--){
+            Arrays.fill(next,0);
+            for(int y=gap;y<h-gap;y++){
+                int l=left[k*h+y];
+                if(l==0)continue;
+                int r=Math.max(nearby(right,0,y,h,drift),nearby(after,0,y,h,drift*2));
+                next[y]=r+1;
+                if((l+r)*5>=cols*3){
+                    left[k*h+y]=-1;
+                    if(k==cols/2)rows[y]=1;
+                }
+            }
+            int[] tmp=after;after=right;right=next;next=tmp;
+        }
+        int lines=0,prev=-h;
+        for(int y=0;y<h;y++)if(rows[y]!=0&&y-prev>gap*2){lines++;prev=y;}
+        if(lines<4)return;
+        for(int k=0;k<cols;k++){
+            int x0=k*step,end=Math.min(w,x0+step);
+            for(int y=gap;y<h-gap;y++){
+                if(left[k*h+y]!=-1)continue;
+                for(int x=x0;x<end;x++){
+                    int i=y*w+x;
+                    // Do not bleach a red check crossing a ruling.
+                    if(redness(p[i-jump])>12||redness(p[i+jump])>12)continue;
+                    int radius=Math.max(1,gap/2);
+                    for(int j=i-radius*w;j<=i+radius*w;j+=w){
+                        int c=p[j],red=redness(c);
+                        if(red>=8&&((c>>16)&255)>100&&light(c)>55)p[j]=0xffffffff;
+                    }
+                }
+            }
+        }
+    }
+
     private static void removeRules(int[] p, int w, int h) {
         if (w < 48) return;
         int gap=Math.max(2,Math.min(w,h)/240), jump=gap*w;
+        removeRedRules(p,w,h,gap);
         removeDotted(p,w,h,gap);
         int step=Math.max(12,w/40), cols=(w+step-1)/step, drift=1+step/28;
         int[] strength=new int[h], left=new int[cols*h], right=new int[h], next=new int[h];
@@ -518,5 +648,3 @@ final class Pixels {
         return best;
     }
 }
-
-

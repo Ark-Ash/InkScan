@@ -1,6 +1,6 @@
 package ink.scan;
 
-/** Stabilize a page in sensor coordinates. A held outline alone can never fire. */
+/** Stabilize a page in sensor coordinates. A held outline is marked stale. */
 final class PageTrack {
     float[] box;
     private float[] candidate;

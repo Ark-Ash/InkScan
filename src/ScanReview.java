@@ -355,7 +355,7 @@ final class ScanReview {
         for(int i=0;i<rail.getChildCount();i++){
             LinearLayout card=(LinearLayout)rail.getChildAt(i);
             boolean active=i==selected;card.setSelected(active);
-            card.setBackground(host.round(active?host.tint:0,12));
+            host.surface(card,active?host.tint:Design.PANEL,14);
             ((TextView)card.getChildAt(2)).setTextColor(active?MINT:WHITE);
         }
         View active=rail.getChildAt(selected);
