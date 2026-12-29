@@ -2,34 +2,21 @@ package ink.scan;
 public final class TrackingTest {
     static final float[] q=VisionTest.PAGE;
     static final byte[] pixels=VisionTest.page(q,65,224,1);
-    static boolean step(Vision v,float[] box,long t){return v.analyze(box,pixels,VisionTest.W,VisionTest.H,t,600);}
+    static void step(Vision v,float[] box,long t){v.analyze(box,pixels,VisionTest.W,VisionTest.H,t);}
     static void check(boolean ok,String msg){if(!ok)throw new AssertionError(msg);}
     public static void main(String[] args){
         Vision v=new Vision();
         float[] bad=q.clone();bad[2]-=.26f;bad[4]-=.28f;
-        check(!step(v,bad,0)&&v.outline()==null,"do not flash an isolated corner");
-        for(int t=20;t<=520;t+=100)check(!step(v,q,t),"early");
-        check(!step(v,bad,550)&&!v.fresh()&&v.outline()[2]==q[2],"one outlier");
-        check(!step(v,null,610)&&v.outline()!=null,"short gap");
-        check(!step(v,q,680)&&!step(v,q,730),"confirm after gap");
-        check(step(v,q,905),"resume");
-        v.saved();
-        check(!step(v,null,1149)&&v.outline()==null,"lost page");
-        v.restart();
-        for(int t=1150;t<2050;t+=50)check(!step(v,q,t),"same page after focus");
-        v=new Vision();
-        check(!step(v,bad,0)&&v.outline()==null,"do not flash an isolated corner");
+        step(v,bad,0);check(v.outline()==null,"isolated corner");
         for(int t=20;t<=520;t+=100)step(v,q,t);
-        check(!step(v,null,700)&&!step(v,null,790)&&!step(v,q,870),"stale capture");
+        step(v,bad,550);check(!v.fresh()&&v.outline()[2]==q[2],"one outlier");
+        step(v,null,610);check(v.outline()!=null,"short gap");
+        step(v,q,680);step(v,q,730);check(v.fresh(),"resume");
+        step(v,null,1149);check(v.outline()==null,"lost page");
+        v.restart();
         float[] clipped=q.clone();clipped[0]=0;
-        for(int t=900;t<1900;t+=50)check(!step(v,clipped,t),"clipped");
-        v=new Vision();
-        for(int t=0;t<1800;t+=50){
-            float[] p=q.clone();
-            float dx=(float)Math.sin(t*.006)*.06f;
-            for(int i=0;i<8;i+=2)p[i]+=dx;
-            check(!step(v,p,t),"moving page");
-        }
+        for(int t=1200;t<1900;t+=50)step(v,clipped,t);
+        check(v.state()==Vision.State.EDGE,"warn if corner is missing");
         PageTrack fast=new PageTrack();
         check(!fast.observe(q,0)&&!fast.observe(q,18)&&fast.observe(q,44),"slow stable lock");
         v=new Vision();

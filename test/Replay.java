@@ -3,7 +3,7 @@ package ink.scan;
 import java.io.*;
 import java.util.*;
 
-// Run the same detector, classifier and shutter used by Capture with original presentation times.
+// Run the same detector, and framing feedback used by Capture with original presentation times.
 public final class Replay {
     static float[] rotate(float[] q){
         if(q==null)return null;
@@ -14,11 +14,8 @@ public final class Replay {
     public static void main(String[] args)throws Exception{
         Locale.setDefault(Locale.US);
         Vision v=new Vision();
-        int count=0,shots=0,detections=0,last=0;
+        int count=0,detections=0,last=0;
         long nanos=0;
-        int hold=args.length>2?Integer.parseInt(args[2]):600;
-        int saveMs=args.length>3?Integer.parseInt(args[3]):0;
-        int savedAt=-10000;
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(args[0])))){
             while(true){
                 int ms;
@@ -29,24 +26,16 @@ public final class Replay {
                 last=ms;
                 long start=System.nanoTime();
                 float[] q=v.detectPreview(luma,w,h,ms);
-                boolean fire=v.analyze(q,luma,w,h,ms,hold)&&ms-savedAt>=saveMs;
+                v.analyze(q,luma,w,h,ms);
                 nanos+=System.nanoTime()-start;
                 float[] view=rotate(v.outline());
-                if(fire&&(!v.fresh()||view==null||v.state()!=Vision.State.READY))throw new AssertionError("stale shot");
                 if(view!=null)detections++;
-                System.out.printf("%d %s %.2f %d",ms,v.state(),v.progress(),fire?1:0);
+                System.out.printf("%d %s ",ms,v.state());
                 if(view!=null)for(float value:view)System.out.printf(" %.4f",value);
                 System.out.println();
-                if(fire){
-                    shots++;v.saved();savedAt=ms;
-                    byte[] upright=new byte[luma.length];
-                    for(int y=0;y<h;y++)for(int x=0;x<w;x++)upright[x*h+h-1-y]=luma[y*w+x];
-                    float[] refined=Vision.detectStill(upright,h,w,view);
-                    System.err.printf("Crop estimate at %d: %s%n",ms,Arrays.toString(refined));
-                }
                 count++;
             }
         }
-        System.err.printf("%s: %d frames, %d boxes, %d shutters, %.2f ms/frame%n",args[0],count,detections,shots,nanos/1e6/count);
+        System.err.printf("%s: %d frames, %d boxes, %.2f ms/frame%n",args[0],count,detections,nanos/1e6/count);
     }
 }

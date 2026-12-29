@@ -14,12 +14,13 @@ public final class LanguageSwitchTest {
         if(!actions.containsAll(java.util.Arrays.asList(-1,23,3,5,8)))throw new AssertionError("missing camera tool");
         for(boolean english:new boolean[]{false,true,false,true}){
             Lang.configure(english,false);
-            for(String[] group:new String[][]{Capture.names(),Capture.actionNames(),Main.ai(),Main.layout(),Extras.names(),Cloud.titles(),Cloud.tasks()}){
+            for(String[] group:new String[][]{Capture.names(),Capture.actionNames(),Main.layout(),Extras.names()}){
                 for(String value:group){
                     if(value.isEmpty()||HAN.matcher(value).find()==english) throw new AssertionError(value);
                 }
             }
-            if(english && !Cloud.tasks()[2].contains("into English"))throw new AssertionError();
+            for(LocalTool tool:LocalTool.values())
+                if(tool.label().isEmpty()||HAN.matcher(tool.label()).find()==english)throw new AssertionError(tool);
         }
         try(Stream<Path> files=Files.list(new java.io.File("src").toPath())){
             for(Path p:(Iterable<Path>)files.filter(f->f.toString().endsWith(".java"))::iterator){
