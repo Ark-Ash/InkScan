@@ -95,19 +95,16 @@ public final class ToolChecks extends Instrumentation {
         return b;
     }
     void recognize(int k)throws Exception{
-        startTool(paper,0,Main.ai()[k]);
-        visible("On device"); hit("On device");idle();String s=input();
+        startTool(paper,0,LocalTool.find(k).label());
+        if(k==1&&Deep.available())hit("Scan full page");
+        idle();
+        if(k==1)hit("Edit LaTeX source");
+        String s=input();
         pass("OCR "+k+" "+s.substring(0,Math.min(140,s.length())));
         check(s.contains("360")||k==1||k==7,"OCR result");
         if(k==4)check(s.contains("\t"),"Excel columns");
-        if(k==1)check(s.contains("=10"),"math output");
+        if(k==1){check(s.contains("=10"),"math output");hit("Cancel");hit("#Close");return;}
         if(k==7)check(s.length()<75&&s.length()>0,"summary");
-        if(k==2){
-            ActivityMonitor share=addMonitor(new IntentFilter(Intent.ACTION_CHOOSER),new ActivityResult(Activity.RESULT_CANCELED,null),true);
-            hit("Choose a translation app");
-            if(share.getHits()==0)hit("Share text");
-            check(share.getHits()==1,"translation chooser");removeMonitor(share);pass("Translation text handoff");
-        }
         if(k==3||k==4){
             if(s.contains("|_|")){
                 hit("Clean line fragments");check(!input().contains("|_|"),"line fragment left");
@@ -192,7 +189,7 @@ public final class ToolChecks extends Instrumentation {
         return addMonitor(f,new ActivityResult(Activity.RESULT_OK,new Intent().setData(uri)),true);
     }
     byte[] bytes(Uri uri)throws Exception{
-        try(InputStream in=a.getContentResolver().openInputStream(uri)){return Cloud.read(in,8000000);}
+        try(InputStream in=a.getContentResolver().openInputStream(uri)){return read(in,8000000);}
     }
     void awaitBytes(Uri uri,int n)throws Exception{
         for(int i=0;i<150;i++){
@@ -211,7 +208,7 @@ public final class ToolChecks extends Instrumentation {
         boolean ok=false;
         try(java.util.zip.ZipInputStream zip=new java.util.zip.ZipInputStream(new ByteArrayInputStream(bytes(uri)))){
             for(java.util.zip.ZipEntry e;(e=zip.getNextEntry())!=null;)if(path.equals(e.getName())){
-                String xml=new String(Cloud.read(zip,1000000),"UTF-8");
+                String xml=new String(read(zip,1000000),"UTF-8");
                 ok=xml.contains("360")&&xml.contains("PAPER")&&(!excel||xml.matches("(?s).*r=\"B\\d+\"[^>]*><is><t[^>]*>360<.*"));
             }
         }
@@ -255,7 +252,7 @@ public final class ToolChecks extends Instrumentation {
         Capture c=(Capture)waitForMonitorWithTimeout(monitor,8000);
         check(c!=null,"Capture unavailable");
         until(()->c.camera!=null&&!c.shooting&&c.active,"camera ready");
-        ui(()->c.smart=false);SystemClock.sleep(600);
+        SystemClock.sleep(600);
         hit("#Capture");
         until(()->c.review.visible()&&!c.busy&&!c.shooting,"scan preview");
         hit("Done");
@@ -263,13 +260,21 @@ public final class ToolChecks extends Instrumentation {
         check(a.page().length()>1000,"camera image");pass("Camera preview and save");
     }
     void edits()throws Exception{
-        for(String name:new String[]{"Cover","Crop","Signature","Watermark","No color","Sharpen","Eraser","Blank test"}){
+        for(String name:new String[]{"Cover","Crop","Signature","Watermark","No color","Sharpen","Eraser","Remove ink"}){
             Book src=book("Edit-"+name,sample("ORIGINAL"));
             File file=src.pages().get(0);byte[] before=java.nio.file.Files.readAllBytes(file.toPath());
             ActivityMonitor monitor=addMonitor(Edit.class.getName(),null,false);
             startTool(src,0,name.equals("Cover")?"Eraser":name);
             if(name.equals("Signature"))hit("Sign a document");
-            if(name.equals("Blank test")){hit("On device");hit("Remove colored");}
+            if(name.equals("Remove ink")){
+                removeMonitor(monitor);
+                hit("Manual");hit("Erase");
+                ui(()->stroke(find(root(),"#Ink preview"),.1f,.1f,.97f,.85f));
+                hit("Save copy");
+                until(()->!a.busy&&a.current!=src&&a.hasWindowFocus(),"ink copy");
+                check(!a.page().equals(file)&&Arrays.equals(before,java.nio.file.Files.readAllBytes(file.toPath())),"overwrote source");
+                pass("Saved ink copy");continue;
+            }
             Edit e=(Edit)waitForMonitorWithTimeout(monitor,6000);
             check(e!=null,"Open "+name);
             if(name.equals("Watermark")){type("INKSCAN QA");hit("Apply");}
@@ -295,84 +300,21 @@ public final class ToolChecks extends Instrumentation {
             Bitmap bmp=BitmapFactory.decodeFile(after.getPath());
             if(name.equals("Cover"))check(Color.red(bmp.getPixel(600,425))<30&&Color.red(bmp.getPixel(1030,390))>140&&Color.green(bmp.getPixel(1030,390))<70,"cover + undo");
             if(name.equals("Crop"))check(bmp.getWidth()<1200||bmp.getHeight()<850,"no crop");
-            if(name.equals("No color")||name.equals("Eraser")||name.equals("Blank test"))
+            if(name.equals("No color")||name.equals("Eraser"))
                 check(Color.green(bmp.getPixel(1030,390))>180,"red not removed "+name);
-            if(name.equals("Blank test"))check(Arrays.equals(before,java.nio.file.Files.readAllBytes(file.toPath())),"overwrote exam");
             bmp.recycle();pass("Saved edit "+name);
         }
     }
-    static volatile int mockTask,hits,status=200;
-    // A fixture bound to the test process only, never installed in the shipping APK.
-    static class MockVision extends javax.net.ssl.HttpsURLConnection {
-        final ByteArrayOutputStream request=new ByteArrayOutputStream();
-        MockVision(java.net.URL u){super(u);}
-        public void connect(){}
-        public boolean usingProxy(){return false;}
-        public void disconnect(){}
-        public String getCipherSuite(){return "test";}
-        public java.security.cert.Certificate[] getLocalCertificates(){return null;}
-        public java.security.cert.Certificate[] getServerCertificates(){return null;}
-        public OutputStream getOutputStream(){return request;}
-        public int getResponseCode()throws IOException{
-            try{
-                if(!getURL().toString().equals("https://inkscan.invalid/v1/chat/completions")||
-                        !"Bearer qa-only".equals(getRequestProperty("Authorization")))throw new IOException("route");
-                org.json.JSONObject body=new org.json.JSONObject(request.toString("UTF-8"));
-                org.json.JSONArray parts=body.getJSONArray("messages").getJSONObject(0).getJSONArray("content");
-                if(!"vision-test".equals(body.getString("model"))||
-                    !parts.getJSONObject(0).getString("text").endsWith(Cloud.tasks()[mockTask]))throw new IOException("prompt");
-                String encoded=parts.getJSONObject(1).getJSONObject("image_url").getString("url").split(",",2)[1];
-                byte[] jpeg=android.util.Base64.decode(encoded,0);
-                Bitmap image=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
-                if(image==null||image.getWidth()!=1200)throw new IOException("jpeg");
-                image.recycle();hits++;return status;
-            }catch(Exception ex){throw new IOException(ex);}
+    static byte[] read(InputStream input, int limit) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        for (int n; (n = input.read(buf)) != -1;) {
+            if (bytes.size() + n > limit) throw new IOException("Size limit");
+            bytes.write(buf, 0, n);
         }
-        public InputStream getInputStream()throws IOException{
-            String response=mockTask==4?"| Name | Cost |\\n|---|---|\\n| Pen | 20 |":"Fixture "+mockTask;
-            return new ByteArrayInputStream(("{\"choices\":[{\"message\":{\"content\":[{\"type\":\"text\",\"text\":\""+response+"\"}]}}]}").getBytes("UTF-8"));
-        }
+        return bytes.toByteArray();
     }
-    void fields(View v,List<EditText> fields){
-        if(v instanceof EditText)fields.add((EditText)v);
-        if(v instanceof ViewGroup){
-            ViewGroup g=(ViewGroup)v;
-            for(int i=0;i<g.getChildCount();i++)fields(g.getChildAt(i),fields);
-        }
-    }
-    void cloud()throws Exception{
-        java.net.URL.setURLStreamHandlerFactory(protocol->!"https".equals(protocol)?null:new java.net.URLStreamHandler(){
-            @Override protected java.net.URLConnection openConnection(java.net.URL url)throws IOException{
-                if(!"inkscan.invalid".equals(url.getHost()))throw new IOException("test endpoint only");
-                return new MockVision(url);
-            }
-        });
-        a.getSharedPreferences("ink.scan.vision",0).edit().clear().commit();
-        ui(()->Cloud.settings(a));visible("#edit");
-        ui(()->{
-            List<EditText> edits=new ArrayList<>();fields(root(),edits);
-            edits.get(0).setText("https://inkscan.invalid/v1");edits.get(1).setText("vision-test");edits.get(2).setText("qa-only");
-        });
-        hit("Save");check(Cloud.ready(a),"settings save");
-        ui(()->Cloud.ask(a,paper.pages().get(0),0));hit("Cancel");
-        check(hits==0,"request before consent");
-        for(int task=0;task<9;task++){
-            mockTask=task;
-            startTool(paper,0,Main.ai()[task]);
-            if(Offline.available(a)||task==8)hit("Cloud AI");
-            hit("Upload page");
-            until(()->find(root(),"#edit")!=null||find(root(),"Settings")!=null,"mock reply");
-            check(hits==task+1,"request "+task);
-            String got=input();
-            check(got.equals(task==4?"Name\tCost\nPen\t20":"Fixture "+task),"mock content "+got);
-            hit("Close");pass("Mock vision "+Main.ai()[task]);
-        }
-        for(int code:new int[]{401,429,500}){
-            status=code;ui(()->Cloud.ask(a,paper.pages().get(0),8));hit("Upload page");visible("Settings");hit("Close");
-        }
-        pass("Mock errors 401,429,500 / cancel");
-        a.getSharedPreferences("ink.scan.vision",0).edit().clear().commit();
-    }
+
     void routes()throws Exception{
         Bitmap second=sample("PAGE B");
         new Canvas(second).drawColor(0xff3065ab);
@@ -393,7 +335,7 @@ public final class ToolChecks extends Instrumentation {
             Canvas c=new Canvas(questions);
             c.drawText("1. What is the capital of France?",60,130,p);c.drawText("2. What is the capital of Spain?",60,260,p);
             Book exam=book("Exam",questions);
-            startTool(exam,0,"Mistakes");hit("On device");idle();
+            startTool(exam,0,"Mistakes");idle();
             hit("2.");hit("Collect");String s=input();
             check(s.contains("Spain")&&!s.contains("France"),"wrong question");hit("Close");pass("Mistakes, selected question only");
             Lang.configure(false,false);
@@ -401,12 +343,14 @@ public final class ToolChecks extends Instrumentation {
             Canvas page=new Canvas(zh);p.setTextSize(80);
             page.drawText("发票号码 12345678",100,150,p);page.drawText("金额合计 360.00",100,300,p);
             Book chinese=book("中文",zh);
-            startTool(chinese,0,"发票识别");hit("本机");idle();String fields=input();
+            startTool(chinese,0,"发票识别");idle();String fields=input();
             check(fields.contains("360")&&fields.contains("12345678"),"Chinese invoice");hit("关闭");
             pass("Chinese invoice "+fields);
             Lang.configure(true,true);
         }else{
-            startTool(paper,0,"Word");visible("Set up");hit("Cancel");pass("Lite no OCR / cancel setup");
+            ui(()->{a.home();a.tools();});
+            check(find(root(),"Word")==null&&find(root(),"Excel")==null,"Lite OCR menu");
+            pass("Lite hides unavailable tools");
         }
     }
     @Override public void onStart(){
@@ -414,9 +358,7 @@ public final class ToolChecks extends Instrumentation {
         try{
             check(Build.HARDWARE.contains("ranchu")||Build.HARDWARE.contains("goldfish"),"Use disposable emulator");
             a=(Main)startActivitySync(new Intent(getTargetContext(),Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            SharedPreferences service=a.getSharedPreferences("ink.scan.vision",0);
-            check(service.getString("address","").isEmpty()||service.getString("address","").startsWith("https://inkscan.invalid/"),"Use a clean disposable emulator");
-            service.edit().clear().commit();
+            check(a.checkSelfPermission(android.Manifest.permission.INTERNET)==android.content.pm.PackageManager.PERMISSION_GRANTED,"Internet permission");
             Lang.configure(true,true);
             paper=book("Test",sample("INKSCAN TEST"));
             pair=book("Pair",sample("PAGE ONE"),sample("PAGE TWO"));
@@ -428,10 +370,9 @@ public final class ToolChecks extends Instrumentation {
             if(group.equals("all")||group.equals("qr"))qr();
             if(group.equals("all")||group.equals("pdf"))pdf();
             if(Offline.available(a)&&(group.equals("all")||group.equals("ocr"))){
-                recognize(0);recognize(3);recognize(4);recognize(5);recognize(1);recognize(7);recognize(2);
+                recognize(0);recognize(3);recognize(4);recognize(5);recognize(1);recognize(7);
             }
             if(group.equals("all")||group.equals("routes"))routes();
-            if(group.equals("all")||group.equals("cloud"))cloud();
         }catch(Throwable e){code=0;pass(android.util.Log.getStackTraceString(e));}
         b.putString("report",log.toString());finish(code,b);
     }
