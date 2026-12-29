@@ -1,5 +1,48 @@
 <resources>
-<style name="Ink" parent="android:style/Theme.Material.Light.NoActionBar">
-<item name="android:fontFamily">sans</item><item name="android:colorAccent">#007561</item>
-<item name="android:windowBackground">#F6F8F6</item><item name="android:navigationBarColor">#101C1B</item>
-</style></resources>
+    <color name="pine">#006451</color>
+    <color name="mint">#76EFD0</color>
+    <color name="night">#0E191A</color>
+    <color name="ink">#102E2B</color>
+    <color name="paper">#F3F7F6</color>
+    <color name="panel">#19292B</color>
+    <color name="moonlight">#F1FBF8</color>
+    <style name="Ink" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/pine</item>
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:navigationBarColor">@color/night</item>
+        <item name="android:alertDialogTheme">@style/InkAlert</item>
+        <item name="android:dialogTheme">@style/InkAlert</item>
+    </style>
+    <style name="InkDark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/mint</item>
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+        <item name="android:alertDialogTheme">@style/InkAlertDark</item>
+        <item name="android:dialogTheme">@style/InkAlertDark</item>
+    </style>
+    <style name="InkAlert" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:colorBackgroundFloating">@android:color/white</item>
+        <item name="android:colorAccent">@color/pine</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">#496360</item>
+        <item name="android:backgroundDimAmount">0.38</item>
+    </style>
+    <style name="InkAlertDark" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:colorBackgroundFloating">@color/panel</item>
+        <item name="android:colorAccent">@color/mint</item>
+        <item name="android:textColorPrimary">@color/moonlight</item>
+        <item name="android:textColorSecondary">#B1C6C3</item>
+        <item name="android:backgroundDimAmount">0.54</item>
+    </style>
+    <style name="InkSheet" parent="android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+        <item name="android:windowElevation">0dp</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+</resources>
