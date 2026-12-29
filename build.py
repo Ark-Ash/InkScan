@@ -16,6 +16,8 @@ if not lib.exists(): urllib.request.urlretrieve('https://repo.maven.apache.org/m
 assert hashlib.sha256(lib.read_bytes()).hexdigest()=='8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82'
 a=bt/('aapt2.exe' if os.name=='nt' else 'aapt2')
 lite='--lite' in sys.argv
+ai='--ai' in sys.argv
+if ai and lite:raise ValueError('Choose one edition')
 def fetch(name,url,digest):
     path=P(name)
     if not path.exists():urllib.request.urlretrieve(url,path)
@@ -25,14 +27,30 @@ models={'chi_sim.traineddata':'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d
 if not lite:
     for name,digest in models.items():fetch(name,'https://raw.githubusercontent.com/tesseract-ocr/'+('tessconfigs' if name=='pdf.ttf' else 'tessdata_fast')+'/main/'+name,digest)
 with zipfile.ZipFile('ocr.aar') as ocr:ocr.extract('classes.jar','build')
+extra=[]
+if ai:
+    P('models').mkdir(exist_ok=True)
+    fetch('models/ort.aar','https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.24.3/onnxruntime-android-1.24.3.aar','67397e4a970e75617f765d2015ceaf911917e1d822276cfb5792744e8085cbce')
+    for name,digest in [('encoder.onnx','cf6cc98a54c97254adee4e251f56af2da045062503663b001a254303dab2aa97'),('decoder.onnx','b765a9c522f43cff7dcc6379e9c39dfc441d6ee189822cb71be8f5e7cd703a69')]:
+        fetch('models/'+name,'https://github.com/AquilaIgnis/viveNotes/releases/download/models-unimernet-tiny-v1/unimernet-tiny-'+name.split('.')[0]+'-int8.onnx',digest)
+    with zipfile.ZipFile('models/ort.aar') as ort:
+        P('build/onnx.jar').write_bytes(ort.read('classes.jar'))
+    extra=['build/onnx.jar']
 run(a,'compile','--dir','res','-o','build/res.zip')
 run(a,'link','-I',jar,'--manifest','AndroidManifest.xml','--java','build/gen','-o','build/base.apk','build/res.zip')
-run('javac','-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-classpath',os.pathsep.join([str(jar),str(lib),'build/classes.jar']),'-d','build/classes',*P('src').glob('*.java'),*P('build/gen').rglob('*.java'))
+run('javac','-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-classpath',os.pathsep.join([str(jar),str(lib),'build/classes.jar',*extra]),'-d','build/classes',*P('ai' if ai else 'basic').glob('*.java'),*P('src').glob('*.java'),*P('build/gen').rglob('*.java'))
 run('jar','cf','build/code.jar','-C','build/classes','.')
-run('java','-cp',bt/'lib/d8.jar','com.android.tools.r8.D8','--min-api','26','--lib',jar,'--output','build/dex','build/code.jar',lib,'build/classes.jar')
+run('java','-cp',bt/'lib/d8.jar','com.android.tools.r8.D8','--min-api','26','--lib',jar,'--output','build/dex','build/code.jar',lib,'build/classes.jar',*extra)
 with zipfile.ZipFile('build/base.apk','a',compression=zipfile.ZIP_DEFLATED) as f:
     f.write('build/dex/classes.dex','classes.dex')
     for n in P('.').glob('*LICENSE.txt'):f.write(n,'assets/'+n.name)
+    if ai:
+        for n in ['encoder.onnx','decoder.onnx']:f.write('models/'+n,'assets/'+n)
+        for n in P('ai').glob('*'):
+            if n.suffix in ('.bin','.txt'):f.write(n,'assets/'+n.name)
+        with zipfile.ZipFile('models/ort.aar') as ort:
+            for n in ort.namelist():
+                if n.startswith('jni/') and n.endswith('.so'):f.writestr('lib/'+n[4:],ort.read(n))
     if not lite:
         for n in models:f.write(n,'assets/'+n)
         with zipfile.ZipFile('ocr.aar') as ocr:

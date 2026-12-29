@@ -1,0 +1,15 @@
+SmartDoc 2015, Challenge 1 — Joseph Chazalon and Marçal Rusiñol.
+Dataset v1.0.0 https://doi.org/10.5281/zenodo.1230218
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Parquet mirror https://huggingface.co/datasets/dronefreak/SmartDoc2015-Page-Detection
+InkScan used selected annotated frames, downsampling, rotations, noise and
+contrast changes to train the local paper-edge classifier in PageVotes.java.
+The app does not redistribute the photographs. No endorsement is implied.
+
+@inproceedings{burie2015smartdoc,
+  author    = {Burie, Jean-Christophe and Chazalon, Joseph and Coustaty, Mickaël and Eskenazi, Sébastien and Luqman, Muhammad Muzzamil and Mehri, Maroua and Nayef, Nibal and Ogier, Jean-Marc and Prum, Sophea and Rusiñol, Marçal},
+  title     = {{ICDAR2015} Competition on Smartphone Document Capture and {OCR} ({SmartDoc})},
+  booktitle = {13th International Conference on Document Analysis and Recognition (ICDAR)},
+  year      = {2015},
+  doi       = {10.1109/ICDAR.2015.7333943}
+}
