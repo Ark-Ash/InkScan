@@ -1,0 +1,6 @@
+UniMERNet Tiny · Apache-2.0
+Original model and tokenizer https://huggingface.co/wanderkid/unimernet_tiny
+INT8 ONNX conversion by AquilaIgnis/viveNotes https://github.com/AquilaIgnis/viveNotes/releases/tag/models-unimernet-tiny-v1
+Encoder and decoder renamed on packaging. Tokenizer vocabulary converted to a length-prefixed byte table for offline decoding. No training on user photos.
+ONNX Runtime Android 1.24.3 · MIT https://github.com/microsoft/onnxruntime
+Licenses in UNIMER-LICENSE.txt, ORT-LICENSE.txt and ORT-NOTICES.txt.
